@@ -1,0 +1,68 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { serve } from '@hono/node-server';
+import { pinoLogger } from './middleware/logger.js';
+import { authMiddleware } from './middleware/auth.js';
+import { errorHandler } from './middleware/error.js';
+import { connectRedis } from './utils/cache.js';
+import { startValidationWorker } from './services/validation-queue.js';
+import { runMigration } from '@rationo/database';
+import profileRoutes from './routes/profile.js';
+import llmConfigRoutes from './routes/llm-config.js';
+import chatRoutes from './routes/chat.js';
+import recipeRoutes from './routes/recipes.js';
+import validationRoutes from './routes/validation.js';
+import mealPlanRoutes from './routes/meal-plans.js';
+
+const app = new Hono();
+
+// Global middleware
+app.use('*', cors());
+app.use('*', pinoLogger);
+
+// Health check (no auth)
+app.get('/api/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }));
+
+// Auth-protected routes
+app.use('/api/*', authMiddleware);
+
+// API routes
+app.route('/api/profile', profileRoutes);
+app.route('/api/llm', llmConfigRoutes);
+app.route('/api/chat', chatRoutes);
+app.route('/api/recipes', recipeRoutes);
+app.route('/api/validation', validationRoutes);
+app.route('/api/meal-plans', mealPlanRoutes);
+
+// Error handling
+app.onError(errorHandler);
+
+const port = parseInt(process.env.PORT ?? '3001', 10);
+
+async function startup() {
+  // Run database migrations
+  try {
+    await runMigration();
+    console.log('🗄  Database migrations applied');
+  } catch (err: any) {
+    // Some migrations may already have been applied (e.g. via drizzle-kit push)
+    // In that case, continue startup — the schema is already in place
+    console.warn('🗄  Migration note:', err.message);
+  }
+
+  // Connect to Redis (non-blocking — cache is optional)
+  try {
+    await connectRedis();
+    console.log('📦 Redis cache connected');
+    startValidationWorker();
+  } catch {
+    console.log('📦 Redis not available — cache disabled');
+  }
+
+  console.log(`🚀 Rationo API starting on port ${port}`);
+  serve({ fetch: app.fetch, port });
+}
+
+startup();
+
+export default app;

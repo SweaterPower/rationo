@@ -1,0 +1,117 @@
+import { Hono } from 'hono';
+import { zValidator } from '@hono/zod-validator';
+import { searchRecipesSchema } from '../types/validation.js';
+import { HTTPException } from 'hono/http-exception';
+import { logger } from '../middleware/logger.js';
+
+const router = new Hono();
+
+// POST /api/recipes/search
+router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
+  const { query, cuisine, diet, intolerances, maxCalories, maxResults } = c.req.valid('json');
+
+  // Check if Spoonacular API key is configured
+  const spoonacularKey = process.env.SPOONACULAR_API_KEY;
+  if (!spoonacularKey) {
+    return c.json({
+      success: true,
+      data: [],
+      warning: 'Spoonacular API key not configured. No recipe search available.',
+    });
+  }
+
+  try {
+    const params = new URLSearchParams({
+      apiKey: spoonacularKey,
+      query,
+      number: String(maxResults ?? 5),
+      addRecipeInformation: 'true',
+    });
+    if (cuisine) params.set('cuisine', cuisine);
+    if (diet) params.set('diet', diet);
+    if (intolerances) params.set('intolerances', intolerances);
+    if (maxCalories) params.set('maxCalories', String(maxCalories));
+
+    const res = await fetch(
+      `https://api.spoonacular.com/recipes/complexSearch?${params.toString()}`,
+    );
+    if (!res.ok) {
+      throw new Error(`Spoonacular responded with ${res.status}`);
+    }
+
+    const data = await res.json();
+    return c.json({ success: true, data: data.results ?? [] });
+  } catch (err: any) {
+    logger.error({ err, message: err.message }, 'Spoonacular search failed');
+
+    // Fallback: try TheMealDB
+    try {
+      const res = await fetch(
+        `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`,
+      );
+      const data = await res.json();
+      const meals = (data.meals ?? []).map((meal: any) => ({
+        id: `themealdb-${meal.idMeal}`,
+        source: 'themealdb' as const,
+        title: meal.strMeal,
+        image_url: meal.strMealThumb,
+        cuisine: meal.strArea ? [meal.strArea] : [],
+        source_id: meal.idMeal,
+        source_url: meal.strSource,
+      }));
+      return c.json({ success: true, data: meals });
+    } catch (fallbackErr: any) {
+      logger.error({ err: fallbackErr }, 'TheMealDB fallback also failed');
+      return c.json({ success: true, data: [] });
+    }
+  }
+});
+
+// GET /api/recipes/:id
+router.get('/:id', async (c) => {
+  const { id } = c.req.param();
+  const spoonacularKey = process.env.SPOONACULAR_API_KEY;
+
+  if (spoonacularKey) {
+    try {
+      const res = await fetch(
+        `https://api.spoonacular.com/recipes/${id}/information?apiKey=${spoonacularKey}`,
+      );
+      if (res.ok) {
+        const data = await res.json();
+        return c.json({ success: true, data });
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  throw new HTTPException(404, { message: 'Recipe not found' });
+});
+
+// POST /api/recipes/extract
+router.post('/extract', async (c) => {
+  const { url } = await c.req.json();
+  if (!url) {
+    throw new HTTPException(400, { message: 'URL is required' });
+  }
+
+  const spoonacularKey = process.env.SPOONACULAR_API_KEY;
+  if (!spoonacularKey) {
+    throw new HTTPException(400, { message: 'Spoonacular API key not configured for URL extraction' });
+  }
+
+  try {
+    const res = await fetch(
+      `https://api.spoonacular.com/recipes/extract?apiKey=${spoonacularKey}&url=${encodeURIComponent(url)}`,
+    );
+    if (!res.ok) throw new Error(`Extract failed: ${res.status}`);
+    const data = await res.json();
+    return c.json({ success: true, data });
+  } catch (err: any) {
+    logger.error({ err }, 'Recipe URL extraction failed');
+    throw new HTTPException(502, { message: `Recipe extraction failed: ${err.message}` });
+  }
+});
+
+export default router;

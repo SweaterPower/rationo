@@ -1,0 +1,27 @@
+{
+  "name": "@rationo/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:push": "drizzle-kit push",
+    "db:migrate": "drizzle-kit migrate",
+    "db:studio": "drizzle-kit studio",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf .turbo drizzle"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.43.0",
+    "postgres": "^3.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "drizzle-kit": "^0.30.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.7"
+  }
+}

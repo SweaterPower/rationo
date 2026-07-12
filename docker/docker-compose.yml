@@ -1,0 +1,120 @@
+# Rationo unified development compose file.
+#
+# .env at the project root controls all configuration (NODE_ENV, API keys, etc.)
+# No separate "dev" vs "prod" compose files — just this one.
+#
+# Usage:
+#   docker compose -f docker/docker-compose.yml up          # Start all services
+#   docker compose -f docker/docker-compose.yml up api web  # Start only API + Web
+#   docker compose -f docker/docker-compose.yml run --rm app <command>  # One-off command
+#
+# Examples:
+#   docker compose -f docker/docker-compose.yml run --rm app npx drizzle-kit push
+#   docker compose -f docker/docker-compose.yml run --rm app sh
+#   docker compose -f docker/docker-compose.yml run --rm app npm run test
+
+services:
+  # ── PostgreSQL ────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rationo
+      POSTGRES_PASSWORD: rationo_pass
+      POSTGRES_DB: rationo
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rationo"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── Redis ─────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── App (utility container — one-off commands) ────────────────────────
+  # Not started by `docker compose up` (uses profile "tools").
+  # Start explicitly: `docker compose run --rm app <command>`
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    environment:
+      DATABASE_URL: postgres://rationo:rationo_pass@postgres:5432/rationo
+      REDIS_URL: redis://redis:6379
+    env_file:
+      - ../.env
+    volumes:
+      - ..:/app
+      # Preserve container-installed node_modules; host changes don't shadow them
+      - /app/node_modules
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    profiles:
+      - tools
+
+  # ── API Server (Hono.js) ──────────────────────────────────────────────
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    ports:
+      - "3001:3001"
+    environment:
+      DATABASE_URL: postgres://rationo:rationo_pass@postgres:5432/rationo
+      REDIS_URL: redis://redis:6379
+    env_file:
+      - ../.env
+    volumes:
+      - ..:/app
+      - /app/node_modules
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    working_dir: /app/apps/api
+    command: ["npx", "tsx", "watch", "src/index.ts"]
+    restart: unless-stopped
+
+  # ── Web Server (Next.js 15) ───────────────────────────────────────────
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgres://rationo:rationo_pass@postgres:5432/rationo
+      REDIS_URL: redis://redis:6379
+      NEXT_PUBLIC_API_URL: http://localhost:3001/api
+    env_file:
+      - ../.env
+    volumes:
+      - ..:/app
+      - /app/node_modules
+      - next_cache:/app/apps/web/.next
+    depends_on:
+      - api
+    working_dir: /app/apps/web
+    command: ["npx", "next", "dev"]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  next_cache:

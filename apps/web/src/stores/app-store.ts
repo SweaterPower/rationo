@@ -1,0 +1,479 @@
+import { create } from 'zustand';
+import type {
+  SessionContext,
+  ParsedRecipe,
+  TentativeMealPlan,
+  MealSlotEntry,
+  MealSlot,
+  TabState,
+  SessionStatus,
+} from '@rationo/shared';
+import { api } from '@/lib/api';
+
+interface ChatMessage {
+  id?: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+interface ChatSession {
+  id: string;
+  status: SessionStatus;
+  context: SessionContext;
+  messages: ChatMessage[];
+  tabState: TabState;
+}
+
+interface AppState {
+  // Session
+  sessions: ChatSession[];
+  activeSessionId: string | null;
+  loading: boolean;
+  error: string | null;
+
+  // LLM Config
+  hasLlmConfig: boolean;
+
+  // Meal Plans
+  mealPlans: any[];
+
+  // ── Streaming message state ──
+  streamingMessage: string | null;
+  setStreamingMessage: (msg: string | null) => void;
+  appendToStreamingMessage: (chunk: string) => void;
+
+  // Actions
+  setHasLlmConfig: (has: boolean) => void;
+  setActiveSession: (id: string | null) => void;
+  createSession: () => Promise<void>;
+  loadSessions: () => Promise<void>;
+  loadSession: (id: string) => Promise<void>;
+  sendMessage: (content: string) => Promise<void>;
+  setSessions: (sessions: ChatSession[]) => void;
+
+  // Session mutations
+  addRecipe: (recipe: ParsedRecipe) => void;
+  updateRecipe: (recipe: ParsedRecipe) => void;
+  removeRecipe: (id: string) => void;
+  rejectRecipeFeedback: (recipeId: string, reason?: string) => Promise<void>;
+  setTentativePlan: (plan: TentativeMealPlan) => void;
+  setAppliedPlan: (plan: TentativeMealPlan) => void;
+  moveMeal: (sourceSlotKey: string, targetSlotKey: string) => void;
+  removeMealFromSlot: (date: string, slot: string) => void;
+  startPlanning: () => Promise<void>;
+  applyPlan: () => Promise<void>;
+  finalizePlan: () => Promise<void>;
+  setError: (err: string | null) => void;
+}
+
+export const useAppStore = create<AppState>((set, get) => ({
+  sessions: [],
+  activeSessionId: null,
+  loading: false,
+  error: null,
+  hasLlmConfig: false,
+  mealPlans: [],
+  streamingMessage: null,
+
+  setHasLlmConfig: (has) => set({ hasLlmConfig: has }),
+
+  setActiveSession: (id) => set({ activeSessionId: id }),
+
+  setSessions: (sessions) => set({ sessions }),
+
+  setError: (err) => set({ error: err }),
+
+  setStreamingMessage: (msg) => set({ streamingMessage: msg }),
+
+  appendToStreamingMessage: (chunk) => {
+    set((state) => ({
+      streamingMessage: (state.streamingMessage ?? '') + chunk,
+    }));
+  },
+
+  createSession: async () => {
+    set({ loading: true, error: null });
+    const res = await api.createSession();
+    if (res.success && res.data) {
+      const session = res.data as any;
+      const newSession: ChatSession = {
+        id: session.id,
+        status: session.status ?? 'suggesting_recipes',
+        context: session.context ?? {
+          phase: 'suggesting_recipes',
+          recipeCounter: 0,
+          recipes: {},
+          tentativePlan: null,
+          appliedPlan: null,
+        },
+        messages: [],
+        tabState: { activeTab: 'chat', recipesEnabled: false, mealPlanEnabled: false },
+      };
+      set((state) => ({
+        sessions: [newSession, ...state.sessions],
+        activeSessionId: session.id,
+        loading: false,
+      }));
+    } else {
+      set({ loading: false, error: res.error ?? 'Failed to create session' });
+    }
+  },
+
+  loadSessions: async () => {
+    set({ loading: true });
+    const res = await api.listSessions();
+    if (res.success && res.data) {
+      const sessions = (res.data as any[]).map((s) => ({
+        id: s.id,
+        status: s.status,
+        context: s.context ?? { phase: 'suggesting_recipes' as const, recipeCounter: 0, recipes: {}, tentativePlan: null, appliedPlan: null },
+        messages: [],
+        tabState: { activeTab: 'chat' as const, recipesEnabled: false, mealPlanEnabled: false },
+      }));
+      set({ sessions, loading: false });
+    } else {
+      set({ loading: false });
+    }
+  },
+
+  loadSession: async (id) => {
+    set({ loading: true });
+    const res = await api.getSession(id);
+    if (res.success && res.data) {
+      const data = res.data as any;
+      set({
+        activeSessionId: id,
+        sessions: get().sessions.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                status: data.status,
+                context: data.context ?? s.context,
+                messages: data.messages ?? [],
+                tabState: data.tabState ?? s.tabState,
+              }
+            : s,
+        ),
+        loading: false,
+      });
+    } else {
+      set({ loading: false, error: res.error ?? 'Failed to load session' });
+    }
+  },
+
+  sendMessage: async (content) => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+
+    // Optimistically add user message
+    set((state) => ({
+      loading: true,
+      error: null,
+      streamingMessage: '',
+      sessions: state.sessions.map((s) =>
+        s.id === activeSessionId
+          ? { ...s, messages: [...s.messages, { role: 'user' as const, content }] }
+          : s,
+      ),
+    }));
+
+    // Stream via SSE
+    await api.sendMessageStream(activeSessionId, content, {
+      onChunk: (chunk) => {
+        get().appendToStreamingMessage(chunk);
+      },
+      onDone: async (_fullText) => {
+        // Reload session from backend to pick up context updates (parsed recipes, meal plans, phase)
+        await get().loadSession(activeSessionId);
+        set({ loading: false, streamingMessage: null });
+      },
+      onError: (error) => {
+        set({ loading: false, streamingMessage: null, error });
+      },
+    });
+  },
+
+  addRecipe: (recipe) => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+    set((state) => ({
+      sessions: state.sessions.map((s) => {
+        if (s.id !== activeSessionId) return s;
+        const ctx = { ...s.context };
+        ctx.recipes = { ...ctx.recipes, [recipe.id]: recipe };
+        const idNum = parseInt(recipe.id.split('_')[1] ?? '0', 10);
+        ctx.recipeCounter = Math.max(ctx.recipeCounter, isNaN(idNum) ? 0 : idNum);
+        return {
+          ...s,
+          context: ctx,
+          tabState: { ...s.tabState, recipesEnabled: true },
+        };
+      }),
+    }));
+  },
+
+  updateRecipe: (recipe) => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+    set((state) => ({
+      sessions: state.sessions.map((s) => {
+        if (s.id !== activeSessionId) return s;
+        const ctx = { ...s.context };
+        if (ctx.recipes[recipe.id]) {
+          ctx.recipes = { ...ctx.recipes, [recipe.id]: recipe };
+        }
+        return { ...s, context: ctx };
+      }),
+    }));
+  },
+
+  removeRecipe: (id) => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+    set((state) => ({
+      sessions: state.sessions.map((s) => {
+        if (s.id !== activeSessionId) return s;
+        const ctx = { ...s.context };
+        const newRecipes = { ...ctx.recipes };
+        delete newRecipes[id];
+        ctx.recipes = newRecipes;
+        const hasRecipes = Object.keys(newRecipes).length > 0;
+        return {
+          ...s,
+          context: ctx,
+          tabState: { ...s.tabState, recipesEnabled: hasRecipes },
+        };
+      }),
+    }));
+  },
+
+  /**
+   * Reject a recipe and send feedback to the AI.
+   * Removes the recipe from context and sends a message to the chat
+   * explaining what was rejected so the AI can suggest alternatives.
+   */
+  rejectRecipeFeedback: async (recipeId, reason) => {
+    const { activeSessionId, sessions } = get();
+    if (!activeSessionId) return;
+
+    const session = sessions.find((s) => s.id === activeSessionId);
+    const recipe = session?.context?.recipes?.[recipeId];
+    if (!recipe) return;
+
+    // Remove the recipe from context
+    get().removeRecipe(recipeId);
+
+    // Send feedback to the AI
+    const feedbackMsg = reason
+      ? `I don't want "${recipe.title}" (${reason}). Please suggest an alternative.`
+      : `I don't want "${recipe.title}". Please suggest a different recipe instead.`;
+
+    await get().sendMessage(feedbackMsg);
+  },
+
+  setTentativePlan: (plan) => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+    set((state) => ({
+      sessions: state.sessions.map((s) =>
+        s.id === activeSessionId
+          ? { ...s, context: { ...s.context, tentativePlan: plan } }
+          : s,
+      ),
+    }));
+  },
+
+  setAppliedPlan: (plan) => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+    set((state) => ({
+      sessions: state.sessions.map((s) =>
+        s.id === activeSessionId
+          ? { ...s, context: { ...s.context, appliedPlan: plan }, tabState: { ...s.tabState, mealPlanEnabled: true } }
+          : s,
+      ),
+    }));
+  },
+
+  /**
+   * Move a meal between slots in the applied plan.
+   * Slot keys are formatted as "date-slot" (e.g., "2026-07-06-breakfast")
+   * or "available-{recipeId}" for dragging from the available recipes panel.
+   */
+  moveMeal: (sourceSlotKey, targetSlotKey) => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+
+    /**
+     * Parse a slot key like "2026-07-06-breakfast" into {date, slot}.
+     * The date is always the first 3 segments (ISO format yyyy-mm-dd).
+     */
+    const parseSlotKey = (key: string): { date: string; slot: string } | null => {
+      if (key.startsWith('available-')) return null;
+      const parts = key.split('-');
+      if (parts.length < 4) return null;
+      const date = `${parts[0]!}-${parts[1]!}-${parts[2]!}`;
+      const slot = parts.slice(3).join('-');
+      return { date, slot };
+    };
+
+    set((state) => ({
+      sessions: state.sessions.map((s) => {
+        if (s.id !== activeSessionId) return s;
+        const plan = s.context.appliedPlan ?? s.context.tentativePlan;
+        if (!plan) return s;
+
+        const newPlan = structuredClone(plan);
+
+        // Parse source: "available-{recipeId}" or "{date}-{slot}"
+        if (sourceSlotKey.startsWith('available-')) {
+          // Dragging from available recipes panel
+          const recipeId = sourceSlotKey.replace('available-', '');
+          const parsed = parseSlotKey(targetSlotKey);
+          if (!parsed) return s;
+          const { date: targetDate, slot: targetSlot } = parsed;
+
+          const targetDay = newPlan.days.find((d) => d.date === targetDate);
+          if (!targetDay) return s;
+
+          // Add meal to target slot (replace if occupied)
+          const existingIdx = targetDay.meals.findIndex((m) => m.slot === targetSlot);
+          const newMeal: MealSlotEntry = { date: targetDate, slot: targetSlot as MealSlot, recipe_id: recipeId, servings: 1 };
+
+          if (existingIdx >= 0) {
+            targetDay.meals[existingIdx] = newMeal;
+          } else {
+            targetDay.meals.push(newMeal);
+          }
+        } else {
+          // Slot-to-slot drag
+          const sourceParsed = parseSlotKey(sourceSlotKey);
+          const targetParsed = parseSlotKey(targetSlotKey);
+          if (!sourceParsed || !targetParsed) return s;
+          const { date: sourceDate, slot: sourceSlot } = sourceParsed;
+          const { date: targetDate, slot: targetSlot } = targetParsed;
+
+          const sourceDay = newPlan.days.find((d) => d.date === sourceDate);
+          const targetDay = newPlan.days.find((d) => d.date === targetDate);
+          if (!sourceDay || !targetDay) return s;
+
+          const sourceMealIdx = sourceDay.meals.findIndex((m) => m.slot === sourceSlot && m.date === sourceDate);
+          if (sourceMealIdx < 0) return s;
+
+          const sourceMeal = { ...sourceDay.meals[sourceMealIdx] } as MealSlotEntry;
+
+          // Swap: what's in the target slot moves to the source slot
+          const targetMealIdx = targetDay.meals.findIndex((m) => m.slot === targetSlot && m.date === targetDate);
+          const targetMeal = targetMealIdx >= 0 ? { ...targetDay.meals[targetMealIdx] } as MealSlotEntry : null;
+
+          if (sourceDate === targetDate && sourceSlot === targetSlot) return s;
+
+          // Place source meal in target slot
+          sourceMeal.slot = targetSlot as any;
+          sourceMeal.date = targetDate;
+
+          if (targetMeal) {
+            // Swap: place target meal in source slot
+            targetMeal.slot = sourceSlot as any;
+            targetMeal.date = sourceDate;
+            sourceDay.meals[sourceMealIdx] = targetMeal;
+            if (targetMealIdx >= 0) {
+              targetDay.meals[targetMealIdx] = sourceMeal;
+            } else {
+              targetDay.meals.push(sourceMeal);
+            }
+          } else {
+            // No target meal — just move source
+            sourceDay.meals.splice(sourceMealIdx, 1);
+            targetDay.meals.push(sourceMeal);
+          }
+        }
+
+        const contextKey = s.context.appliedPlan ? 'appliedPlan' : 'tentativePlan';
+        return {
+          ...s,
+          context: { ...s.context, [contextKey]: newPlan },
+        };
+      }),
+    }));
+  },
+
+  removeMealFromSlot: (date, slot) => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+
+    set((state) => ({
+      sessions: state.sessions.map((s) => {
+        if (s.id !== activeSessionId) return s;
+        const plan = s.context.appliedPlan ?? s.context.tentativePlan;
+        if (!plan) return s;
+
+        const newPlan = structuredClone(plan);
+        const day = newPlan.days.find((d) => d.date === date);
+        if (!day) return s;
+
+        day.meals = day.meals.filter((m) => m.slot !== slot || m.date !== date);
+
+        const contextKey = s.context.appliedPlan ? 'appliedPlan' : 'tentativePlan';
+        return {
+          ...s,
+          context: { ...s.context, [contextKey]: newPlan },
+        };
+      }),
+    }));
+  },
+
+  startPlanning: async () => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+    set({ loading: true });
+    const res = await api.startPlanning(activeSessionId);
+    if (res.success) {
+      set((state) => ({
+        sessions: state.sessions.map((s) =>
+          s.id === activeSessionId
+            ? {
+                ...s,
+                status: 'planning',
+                context: { ...s.context, phase: 'planning' },
+                tabState: { ...s.tabState, mealPlanEnabled: true },
+              }
+            : s,
+        ),
+        loading: false,
+      }));
+    } else {
+      set({ loading: false, error: res.error });
+    }
+  },
+
+  applyPlan: async () => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+    const res = await api.applyPlan(activeSessionId);
+    if (res.success) {
+      const { sessions, activeSessionId: id } = get();
+      const session = sessions.find((s) => s.id === id);
+      if (session?.context.tentativePlan) {
+        get().setAppliedPlan(session.context.tentativePlan);
+      }
+    }
+  },
+
+  finalizePlan: async () => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+    set({ loading: true });
+    const res = await api.finalizePlan(activeSessionId);
+    if (res.success) {
+      set((state) => ({
+        sessions: state.sessions.map((s) =>
+          s.id === activeSessionId ? { ...s, status: 'completed' } : s,
+        ),
+        loading: false,
+      }));
+    } else {
+      set({ loading: false, error: res.error });
+    }
+  },
+}));

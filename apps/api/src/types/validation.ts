@@ -1,0 +1,77 @@
+import { z } from 'zod';
+
+// User profile validation
+export const updateProfileSchema = z.object({
+  dietary_restrictions: z.array(z.string()).optional(),
+  allergies: z.array(z.string()).optional(),
+  disliked_ingredients: z.array(z.string()).optional(),
+  preferred_cuisines: z.array(z.string()).optional(),
+  daily_calorie_target: z.number().int().min(500).max(10000).nullable().optional(),
+  protein_pct: z.number().min(0).max(100).nullable().optional(),
+  fat_pct: z.number().min(0).max(100).nullable().optional(),
+  carb_pct: z.number().min(0).max(100).nullable().optional(),
+  meals_per_day: z.number().int().min(1).max(6).optional(),
+});
+
+// LLM config validation
+export const llmConfigSchema = z.object({
+  provider: z.enum(['openai-compatible']).default('openai-compatible'),
+  base_url: z.string().url('Must be a valid URL (e.g., https://api.openai.com/v1)'),
+  api_key: z.string().min(1, 'API key is required'),
+  model_name: z.string().min(1, 'Model name is required'),
+  max_tokens: z.number().int().min(256).max(128000).default(4096),
+  temperature: z.number().min(0).max(2).default(0.7),
+});
+
+export const llmTestSchema = z.object({
+  base_url: z.string().url(),
+  api_key: z.string().min(1),
+  model_name: z.string().min(1),
+});
+
+// Chat session validation
+export const createSessionSchema = z.object({
+  plan_start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  plan_end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+export const sendMessageSchema = z.object({
+  content: z.string().min(1, 'Message content is required'),
+});
+
+// Recipe search validation
+export const searchRecipesSchema = z.object({
+  query: z.string().min(1),
+  cuisine: z.string().optional(),
+  diet: z.string().optional(),
+  intolerances: z.string().optional(),
+  maxCalories: z.number().optional(),
+  maxResults: z.number().int().min(1).max(20).default(5),
+});
+
+// Validation schemas
+export const validateRecipeSchema = z.object({
+  recipeId: z.string().min(1),
+  ingredients: z.array(z.string()),
+  servings: z.number().int().min(1),
+  claimedNutrition: z.object({
+    calories: z.number(),
+    protein: z.number(),
+    fat: z.number(),
+    carbs: z.number(),
+  }),
+});
+
+// Meal plan schemas
+export const createMealPlanSchema = z.object({
+  title: z.string().optional(),
+  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  items: z.array(z.object({
+    recipe_id: z.string().uuid(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    meal_slot: z.enum(['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2']),
+    servings_planned: z.number().int().min(1).default(1),
+    notes: z.string().optional(),
+  })).optional(),
+});
