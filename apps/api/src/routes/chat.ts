@@ -5,11 +5,9 @@ import { LlmProviderService } from '../llm/provider.js';
 import { buildSystemPrompt } from '../llm/system-prompt.js';
 import { llmTools } from '../llm/tools.js';
 import { parseStructuredData, stripStructuredData } from '../utils/structured-data.js';
-import { createSessionSchema, sendMessageSchema } from '../types/validation.js';
+import { createSessionSchema, sendMessageSchema, updateSessionSchema } from '../types/validation.js';
 import { HTTPException } from 'hono/http-exception';
 import { logger } from '../middleware/logger.js';
-import { getDb } from '@rationo/database';
-import { recipes } from '@rationo/database';
 import type { SessionContext, ParsedRecipe } from '@rationo/shared';
 
 const router = new Hono<{ Variables: { userId: string } }>();
@@ -82,16 +80,16 @@ router.get('/sessions/:id', async (c) => {
 });
 
 // PATCH /api/chat/sessions/:id
-router.patch('/sessions/:id', async (c) => {
+router.patch('/sessions/:id', zValidator('json', updateSessionSchema), async (c) => {
   const userId = c.get('userId') as string;
   const sessionId = c.req.param('id');
-  const body = await c.req.json();
+  const data = c.req.valid('json');
 
   const session = await sessionService.getSession(sessionId);
   if (!session) throw new HTTPException(404, { message: 'Session not found' });
   if (session.userId !== userId) throw new HTTPException(403, { message: 'Forbidden' });
 
-  const updated = await sessionService.updateSession(sessionId, body);
+  const updated = await sessionService.updateSession(sessionId, data);
   return c.json({ success: true, data: updated });
 });
 
@@ -122,20 +120,20 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
 
   // Get user profile for system prompt
   const profile = await profileService.getProfile(userId);
-  const context = (session.context ?? {}) as SessionContext;
+  let context = (session.context ?? {}) as SessionContext;
 
   // Build the system prompt with profile + phase instructions
   const systemPrompt = buildSystemPrompt({
     profile: profile ? {
-      dietary_restrictions: profile.dietaryRestrictions ?? [],
+      dietaryRestrictions: profile.dietaryRestrictions ?? [],
       allergies: profile.allergies ?? [],
-      disliked_ingredients: profile.dislikedIngredients ?? [],
-      preferred_cuisines: profile.preferredCuisines ?? [],
-      daily_calorie_target: profile.dailyCalorieTarget,
-      protein_pct: profile.proteinPct ? Number(profile.proteinPct) : null,
-      fat_pct: profile.fatPct ? Number(profile.fatPct) : null,
-      carb_pct: profile.carbPct ? Number(profile.carbPct) : null,
-      meals_per_day: profile.mealsPerDay ?? 3,
+      dislikedIngredients: profile.dislikedIngredients ?? [],
+      preferredCuisines: profile.preferredCuisines ?? [],
+      dailyCalorieTarget: profile.dailyCalorieTarget,
+      proteinPct: profile.proteinPct ? Number(profile.proteinPct) : null,
+      fatPct: profile.fatPct ? Number(profile.fatPct) : null,
+      carbPct: profile.carbPct ? Number(profile.carbPct) : null,
+      mealsPerDay: profile.mealsPerDay ?? 3,
     } : null,
     phase: context.phase ?? 'suggesting_recipes',
     recipes: Object.values(context.recipes ?? {}).map((r: ParsedRecipe) => ({
@@ -171,48 +169,48 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
 
   const stream = new ReadableStream({
     async start(controller) {
-      try {
-        const result = providerService.createStreamResult(llmConfig, {
-          messages: llmMessages,
-          tools: llmTools,
-        });
+      const encoder = new TextEncoder();
 
-        let fullResponse = '';
+      // SSE Keepalive Ping - send comment every 15 seconds to prevent proxy timeouts
+      let pingInterval: ReturnType<typeof setInterval> | null = null;
 
-        // Stream text chunks and tool calls as SSE events
-        for await (const part of result.fullStream) {
-          if (part.type === 'text-delta') {
-            fullResponse += part.textDelta;
-            controller.enqueue(
-              new TextEncoder().encode(
-                `data: ${JSON.stringify({ type: 'chunk', content: part.textDelta })}\n\n`
-              )
-            );
-          } else if (part.type === 'tool-call') {
-            controller.enqueue(
-              new TextEncoder().encode(
-                `data: ${JSON.stringify({ type: 'tool-call', tool: part.toolName, args: part.args })}\n\n`
-              )
-            );
-          } else if (part.type === 'tool-result') {
-            controller.enqueue(
-              new TextEncoder().encode(
-                `data: ${JSON.stringify({ type: 'tool-result', tool: part.toolName, result: part.result })}\n\n`
-              )
-            );
-          }
+      // Handle client disconnect — stop streaming immediately
+      const signal = c.req.raw.signal;
+      if (signal.aborted) return;
+
+      // Abort the upstream LLM request when the client leaves, so we stop
+      // generating (and paying for) tokens. Partial output is still persisted.
+      const abortController = new AbortController();
+
+      const onAbort = () => {
+        if (pingInterval) clearInterval(pingInterval);
+        // abort() throws from the stream loop below; we catch it and persist
+        abortController.abort();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      pingInterval = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode(': ping\n\n'));
+        } catch {
+          // Controller closed, ignore
         }
+      }, 15000);
 
-        // Parse structured data from the response
+      // ── Persist the assistant turn (context + message) regardless of whether
+      //    the stream completed or was aborted mid-way. ▿
+      async function persistTurn(fullResponse: string) {
         const parsed = parseStructuredData(fullResponse);
+        let contextUpdated = false;
 
-        // Update session context with parsed recipes
         if (parsed.recipes.length > 0) {
-          const updatedContext = { ...context };
+          if (!context.recipes) context.recipes = {};
+          if (!context.recipeCounter) context.recipeCounter = 0;
+
           for (const block of parsed.recipes) {
             const recipeId = block.id;
-            const existingRecipe = updatedContext.recipes[recipeId];
-            updatedContext.recipes[recipeId] = {
+            const existingRecipe = context.recipes[recipeId];
+            context.recipes[recipeId] = {
               id: recipeId,
               title: block.title,
               source: block.source,
@@ -232,24 +230,19 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
               nutritionValidated: existingRecipe?.nutritionValidated,
             };
           }
-          // Update recipe counter
-          const maxNum = Math.max(
-            ...parsed.recipes.map(r => parseInt(r.id.split('_')[1] ?? '0', 10)),
-            updatedContext.recipeCounter ?? 0,
-          );
-          updatedContext.recipeCounter = maxNum;
-          updatedContext.phase = 'suggesting_recipes';
-
-          await sessionService.updateSession(sessionId, {
-            context: updatedContext,
-          });
+          const recipeNums = parsed.recipes
+            .map(r => parseInt(r.id.split('_')[1] ?? '0', 10))
+            .filter(n => !isNaN(n));
+          context.recipeCounter = recipeNums.length > 0
+            ? Math.max(...recipeNums, context.recipeCounter)
+            : context.recipeCounter;
+          context.phase = 'suggesting_recipes';
+          contextUpdated = true;
         }
 
-        // Update session context with parsed meal plan
         if (parsed.mealPlans.length > 0) {
-          const plan = parsed.mealPlans[parsed.mealPlans.length - 1]!; // latest plan
-          const updatedContext = { ...context };
-          updatedContext.tentativePlan = {
+          const plan = parsed.mealPlans[parsed.mealPlans.length - 1]!;
+          context.tentativePlan = {
             start_date: plan.start_date,
             end_date: plan.end_date,
             days: plan.days.map(d => ({
@@ -262,45 +255,122 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
               })),
             })),
           };
-          updatedContext.phase = 'planning';
-
-          await sessionService.updateSession(sessionId, {
-            context: updatedContext,
-            status: 'planning',
-          });
+          context.phase = 'planning';
+          contextUpdated = true;
         }
 
-        // Strip structured data for display
-        const displayContent = stripStructuredData(fullResponse);
+        if (contextUpdated) {
+          const updateData: any = { context };
+          if (parsed.mealPlans.length > 0) updateData.status = 'planning';
+          await sessionService.updateSession(sessionId, updateData);
+        }
 
-        // Save the assistant message (with structured data included for backend processing)
+        // Save the assistant message WITHOUT structured-data markup (clean chat display)
+        const displayContent = stripStructuredData(fullResponse);
         await sessionService.addMessage(sessionId, {
           role: 'assistant',
-          content: fullResponse, // Save full response with structured data
+          content: displayContent || fullResponse,
         });
 
-        // Send completion event with structured data info
-        controller.enqueue(
-          new TextEncoder().encode(
-            `data: ${JSON.stringify({
-              type: 'done',
-              content: displayContent || fullResponse,
-              structuredData: {
-                recipeCount: parsed.recipes.length,
-                mealPlanCount: parsed.mealPlans.length,
-              },
-            })}\n\n`
-          )
-        );
+        return {
+          displayContent: displayContent || fullResponse,
+          recipeCount: parsed.recipes.length,
+          mealPlanCount: parsed.mealPlans.length,
+        };
+      }
+
+      let fullResponse = '';
+      let aborted = false;
+
+      try {
+        const result = providerService.createStreamResult(llmConfig, {
+          messages: llmMessages,
+          tools: llmTools,
+          abortSignal: abortController.signal,
+        });
+
+        // Stream text chunks and tool calls as SSE events
+        for await (const part of result.fullStream) {
+          if (signal.aborted) {
+            aborted = true;
+            break;
+          }
+
+          if (part.type === 'text-delta') {
+            fullResponse += part.textDelta;
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'chunk', content: part.textDelta })}\n\n`
+              )
+            );
+          } else if (part.type === 'tool-call') {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'tool-call', tool: part.toolName, args: part.args })}\n\n`
+              )
+            );
+          } else if (part.type === 'tool-result') {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'tool-result', tool: part.toolName, result: part.result })}\n\n`
+              )
+            );
+          } else if (part.type === 'error') {
+            const err = part.error as { message?: string } | string | undefined;
+            const msg = typeof err === 'string' ? err : (err?.message ?? 'LLM request failed');
+            logger.error({ error: err }, 'LLM stream error event');
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'error', error: msg })}\n\n`
+              )
+            );
+          } else if (part.type === 'finish') {
+            logger.info({ finishReason: part.finishReason, usage: part.usage }, 'LLM stream finished');
+          }
+        }
       } catch (err: any) {
-        logger.error({ err, message: err.message }, 'LLM streaming failed');
-        controller.enqueue(
-          new TextEncoder().encode(
-            `data: ${JSON.stringify({ type: 'error', error: err.message ?? 'LLM request failed' })}\n\n`
-          )
-        );
+        // Abort throws from the stream loop — treat as a disconnect
+        if (signal.aborted) {
+          aborted = true;
+        } else {
+          logger.error({ err, message: err.message }, 'LLM streaming failed');
+          try {
+            controller.enqueue(
+              new TextEncoder().encode(
+                `data: ${JSON.stringify({ type: 'error', error: err.message ?? 'LLM request failed' })}\n\n`
+              )
+            );
+          } catch { /* closing */ }
+        }
+      }
+
+      // Persist whatever we received (complete or partial) so the turn isn't lost,
+      // then send a terminal event so the client unblocks. Cleanup always runs.
+      try {
+        let doneInfo: { displayContent: string; recipeCount: number; mealPlanCount: number } | null = null;
+        if (fullResponse.trim().length > 0) {
+          try {
+            doneInfo = await persistTurn(fullResponse);
+          } catch (err: any) {
+            logger.error({ err, message: err.message }, 'Failed to persist LLM assistant turn');
+          }
+        }
+
+        if (doneInfo) {
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({ type: 'done', content: doneInfo.displayContent, ...doneInfo })}\n\n`
+            )
+          );
+        } else if (!aborted && !signal.aborted) {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify({ type: 'done', content: fullResponse, recipeCount: 0, mealPlanCount: 0 })}\n\n`)
+          );
+        }
       } finally {
-        controller.close();
+        if (pingInterval) clearInterval(pingInterval);
+        signal.removeEventListener('abort', onAbort);
+        try { controller.close(); } catch { /* already closed */ }
       }
     },
   });
@@ -368,67 +438,11 @@ router.post('/sessions/:id/finalize', async (c) => {
   }
 
   const sessionRecipes: Record<string, ParsedRecipe> = context.recipes ?? {};
+  const result = await mealPlanService.finalizePlan(userId, sessionId, plan, sessionRecipes);
 
-  // Persist recipes from session context into the DB recipes table
-  // Build a mapping from session recipe IDs (e.g. "recipe_1") to DB UUIDs
-  const db = getDb();
-  const recipeIdMap: Record<string, string> = {};
-
-  for (const [sessionRecipeId, recipe] of Object.entries(sessionRecipes)) {
-    const [inserted] = await db
-      .insert(recipes)
-      .values({
-        sourceId: recipe.source_id ?? sessionRecipeId,
-        sourceType: recipe.source,
-        sourceUrl: recipe.source_url ?? null,
-        title: recipe.title,
-        servings: recipe.servings,
-        prepTimeMinutes: recipe.prep_time,
-        cookTimeMinutes: recipe.cook_time,
-        ingredients: recipe.ingredients,
-        instructions: recipe.instructions,
-        nutritionClaimed: {
-          calories: recipe.calories,
-          protein: recipe.protein,
-          fat: recipe.fat,
-          carbs: recipe.carbs,
-        },
-        nutritionValidated: recipe.nutritionValidated ?? null,
-        isLlmGenerated: recipe.source === 'llm_generated',
-      } as any)
-      .returning({ id: recipes.id });
-
-    recipeIdMap[sessionRecipeId] = inserted!.id;
-  }
-
-  // Create the meal plan with mapped recipe IDs
-  const mealPlan = await mealPlanService.createMealPlan(userId, sessionId, {
-    startDate: plan.start_date,
-    endDate: plan.end_date,
-    title: `Meal Plan (${plan.start_date} - ${plan.end_date})`,
-    items: plan.days?.flatMap((day: any) =>
-      day.meals.map((meal: any) => {
-        const dbRecipeId = recipeIdMap[meal.recipe_id];
-        if (!dbRecipeId) {
-          logger.warn({ sessionRecipeId: meal.recipe_id }, 'Recipe not found in context during finalization — skipping');
-          return [];
-        }
-        return {
-          recipeId: dbRecipeId,
-          date: meal.date,
-          mealSlot: meal.slot,
-          servingsPlanned: meal.servings,
-        };
-      }).flat()
-    ) ?? [],
-  });
-
-  // Archive the session
-  await sessionService.updateSession(sessionId, {
-    status: 'completed',
-  });
-
-  return c.json({ success: true, data: { ...mealPlan, items: [] } });
+  return c.json({ success: true, data: result });
 });
+
+
 
 export default router;

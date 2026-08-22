@@ -17,15 +17,15 @@ describe('system-prompt builder', () => {
     const { buildSystemPrompt } = await import('../llm/system-prompt');
     const prompt = buildSystemPrompt({
       profile: {
-        dietary_restrictions: ['Vegetarian'],
+        dietaryRestrictions: ['Vegetarian'],
         allergies: ['peanuts'],
-        disliked_ingredients: ['cilantro'],
-        preferred_cuisines: ['Italian', 'Mexican'],
-        daily_calorie_target: 2000,
-        protein_pct: 30,
-        fat_pct: 30,
-        carb_pct: 40,
-        meals_per_day: 3,
+        dislikedIngredients: ['cilantro'],
+        preferredCuisines: ['Italian', 'Mexican'],
+        dailyCalorieTarget: 2000,
+        proteinPct: 30,
+        fatPct: 30,
+        carbPct: 40,
+        mealsPerDay: 3,
       },
       phase: 'suggesting_recipes',
     });
@@ -118,15 +118,15 @@ describe('system-prompt builder', () => {
     const { buildSystemPrompt } = await import('../llm/system-prompt');
     const prompt = buildSystemPrompt({
       profile: {
-        dietary_restrictions: [],
+        dietaryRestrictions: [],
         allergies: [],
-        disliked_ingredients: [],
-        preferred_cuisines: ['Italian'],
-        daily_calorie_target: null,
-        protein_pct: null,
-        fat_pct: null,
-        carb_pct: null,
-        meals_per_day: 3,
+        dislikedIngredients: [],
+        preferredCuisines: ['Italian'],
+        dailyCalorieTarget: null,
+        proteinPct: null,
+        fatPct: null,
+        carbPct: null,
+        mealsPerDay: 3,
       },
       phase: 'suggesting_recipes',
     });

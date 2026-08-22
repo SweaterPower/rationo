@@ -72,7 +72,9 @@ export async function getEdamamNutrition(
       throw new Error(`Edamam responded with ${correctRes.status}`);
     }
 
-    const data = await correctRes.json();
+    const data = (await correctRes.json()) as {
+      totalNutrients?: Record<string, { quantity?: number }>;
+    };
 
     const totalNutrients = data.totalNutrients ?? {};
     const getNutrient = (id: string) => totalNutrients[id]?.quantity ?? 0;

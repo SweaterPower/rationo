@@ -24,7 +24,7 @@ const SLOT_LABELS: Record<MealSlot, string> = {
 
 export function MealPlanTab({ session }: MealPlanTabProps) {
   const router = useRouter();
-  const { moveMeal, removeMealFromSlot, finalizePlan, loading } = useAppStore();
+  const { moveMeal, removeMealFromSlot, duplicateMeal, finalizePlan, loading } = useAppStore();
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [showFinalizeDialog, setShowFinalizeDialog] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
@@ -288,21 +288,7 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
           <button
             className="w-full text-left px-3 py-1.5 text-sm hover:bg-[var(--muted)]"
             onClick={() => {
-              const day = plan?.days.find((d) => d.date === contextMenu.date);
-              if (day) {
-                const meal = day.meals.find((m) => m.slot === contextMenu.slot);
-                if (meal) {
-                  const nextEmptySlot = SLOT_ORDER.find(
-                    (s) => !day.meals.find((m) => m.slot === s),
-                  );
-                  if (nextEmptySlot) {
-                    moveMeal(
-                      `${contextMenu.date}-${contextMenu.slot}`,
-                      `${contextMenu.date}-${nextEmptySlot}`,
-                    );
-                  }
-                }
-              }
+              duplicateMeal(contextMenu.date, contextMenu.slot);
               closeContextMenu();
             }}
           >
@@ -311,11 +297,23 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
           <button
             className="w-full text-left px-3 py-1.5 text-sm hover:bg-[var(--muted)]"
             onClick={() => {
-              removeMealFromSlot(contextMenu.date, contextMenu.slot);
+              // Replace: swap the meal to the next empty slot in the same day
+              const day = plan?.days.find((d) => d.date === contextMenu.date);
+              if (day) {
+                const nextEmpty = SLOT_ORDER.find(
+                  (s) => !day.meals.find((m) => m.slot === s),
+                );
+                if (nextEmpty) {
+                  moveMeal(
+                    `${contextMenu.date}-${contextMenu.slot}`,
+                    `${contextMenu.date}-${nextEmpty}`,
+                  );
+                }
+              }
               closeContextMenu();
             }}
           >
-            🔄 Replace...
+            🔀 Move…
           </button>
         </div>
       )}
@@ -339,10 +337,10 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
               <button
                 onClick={async () => {
                   setFinalizing(true);
-                  await finalizePlan();
+                  const planId = await finalizePlan();
                   setFinalizing(false);
                   setShowFinalizeDialog(false);
-                  router.push('/meal-plans');
+                  router.push(planId ? `/meal-plans/${planId}` : '/meal-plans');
                 }}
                 disabled={finalizing}
                 className="px-4 py-2 bg-[var(--success)] text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50"

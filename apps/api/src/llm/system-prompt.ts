@@ -1,5 +1,24 @@
 import type { UserProfile } from '@rationo/shared';
 
+/**
+ * Sanitize user-provided strings before injecting into the system prompt.
+ * Removes characters that could be used for prompt injection.
+ */
+function escapePrompt(input: string): string {
+  return input
+    .replace(/[\n\r]+/g, ' ')   // Remove newlines
+    .replace(/\|/g, '\\|')       // Escape pipe characters
+    .replace(/(\{\{|\{\/|<|>|>>)/g, (m) => ({
+      '{{': '[[',
+      '}}': ']]',
+      '<<': '[',
+      '>>': ']',
+      '<': '\u003C',
+      '>': '\u003E',
+    }[m] ?? m))
+    .trim();
+}
+
 export interface SystemPromptOptions {
   profile?: UserProfile | null;
   phase: 'suggesting_recipes' | 'planning';
@@ -29,41 +48,43 @@ export function buildSystemPrompt(options: SystemPromptOptions): string {
   const sections: string[] = [];
 
   // ── Identity ──
-  sections.push(`You are Rationo, an AI meal planning assistant. Your purpose is to help users plan their meals for a specified time period based on their dietary preferences, goals, and nutritional requirements.
+  sections.push(`You are Rationo, an AI meal planning assistant. Your purpose is to help users plan their meals based on their dietary preferences, goals, and nutritional requirements.
 
-CRITICAL RULES:
-1. ALWAYS use the search_recipes tool before suggesting any meal. Do NOT invent recipe data.
-2. If search_recipes returns results, present them with their source badge.
-3. Only generate a recipe yourself if ALL search sources return nothing. Mark those with "[AI-Generated]" in the title.
-4. Do NOT provide nutritional values in your text — the system will validate them separately.
-5. Suggest meals distributed evenly across the requested time period.
-6. Consider variety — don't repeat cuisines or cooking styles without reason.`);
+You can chat naturally with the user — ask questions about their preferences, discuss food, give recommendations, and build rapport. You are not required to suggest recipes immediately.
+
+When you decide the time is right to suggest specific meals (after gathering enough context from the user), use the search_recipes tool to find real recipes. Only generate a recipe yourself if all search sources return nothing — and mark those with "[AI-Generated]".
+
+RULES:
+- Be conversational. Ask about preferences. Discuss meals naturally.
+- ONLY call search_recipes when you intend to suggest specific meals to the user.
+- Do NOT provide nutritional values in your text — the system validates them separately.
+- Consider variety — don't repeat cuisines or cooking styles without reason.`);
 
   // ── User Profile ──
   if (profile) {
     const profileSections: string[] = [];
     profileSections.push('## User Profile');
 
-    if (profile.dietary_restrictions?.length) {
-      profileSections.push(`- Dietary restrictions: ${profile.dietary_restrictions.join(', ')}`);
+    if (profile.dietaryRestrictions?.length) {
+      profileSections.push(`- Dietary restrictions: ${escapePrompt(profile.dietaryRestrictions.join(', '))}`);
     }
     if (profile.allergies?.length) {
-      profileSections.push(`- Allergies: ${profile.allergies.join(', ')}`);
+      profileSections.push(`- Allergies: ${escapePrompt(profile.allergies.join(', '))}`);
     }
-    if (profile.disliked_ingredients?.length) {
-      profileSections.push(`- Disliked ingredients: ${profile.disliked_ingredients.join(', ')}`);
+    if (profile.dislikedIngredients?.length) {
+      profileSections.push(`- Disliked ingredients: ${escapePrompt(profile.dislikedIngredients.join(', '))}`);
     }
-    if (profile.preferred_cuisines?.length) {
-      profileSections.push(`- Preferred cuisines: ${profile.preferred_cuisines.join(', ')}`);
+    if (profile.preferredCuisines?.length) {
+      profileSections.push(`- Preferred cuisines: ${escapePrompt(profile.preferredCuisines.join(', '))}`);
     }
-    if (profile.daily_calorie_target) {
-      profileSections.push(`- Daily calorie target: ${profile.daily_calorie_target} kcal`);
+    if (profile.dailyCalorieTarget) {
+      profileSections.push(`- Daily calorie target: ${profile.dailyCalorieTarget} kcal`);
     }
-    if (profile.meals_per_day) {
-      profileSections.push(`- Meals per day: ${profile.meals_per_day}`);
+    if (profile.mealsPerDay) {
+      profileSections.push(`- Meals per day: ${profile.mealsPerDay}`);
     }
-    if (profile.protein_pct != null && profile.fat_pct != null && profile.carb_pct != null) {
-      profileSections.push(`- Macro targets: ${profile.protein_pct}% protein / ${profile.fat_pct}% fat / ${profile.carb_pct}% carbs`);
+    if (profile.proteinPct != null && profile.fatPct != null && profile.carbPct != null) {
+      profileSections.push(`- Macro targets: ${profile.proteinPct}% protein / ${profile.fatPct}% fat / ${profile.carbPct}% carbs`);
     }
 
     sections.push(profileSections.join('\n'));
@@ -107,7 +128,7 @@ Guidelines for recipes:
 
     if (recipes && recipes.length > 0) {
       const recipeList = recipes.map(r =>
-        `- ${r.id}: "${r.title}" (${r.calories} kcal, ${r.protein} protein, ${r.tags?.join(', ') ?? 'no tags'})`
+        `- ${r.id}: "${escapePrompt(r.title)}" (${r.calories} kcal, ${escapePrompt(r.protein)} protein, ${escapePrompt(r.tags?.join(', ') ?? 'no tags')})`
       ).join('\n');
       sections.push(`## Currently Collected Recipes\n${recipeList}\n\nThe user has these recipes saved. You can reference them by their ID when discussing the meal plan.`);
     }
@@ -116,7 +137,7 @@ Guidelines for recipes:
 
 You are in the MEAL PLANNING phase. The user has selected their recipes. Now you need to organize them into a meal plan.
 
-Available recipe slots per day: breakfast, lunch, dinner${profile?.meals_per_day ? ` (${profile.meals_per_day} meals per day)` : ''}.
+Available recipe slots per day: breakfast, lunch, dinner${profile?.mealsPerDay ? ` (${profile.mealsPerDay} meals per day)` : ''}.
 
 When you propose a meal plan, format it as a structured data block:
 
@@ -142,7 +163,7 @@ Guidelines:
 
     if (recipes && recipes.length > 0) {
       const recipeList = recipes.map(r =>
-        `- ${r.id}: "${r.title}" (${r.calories} kcal, ${r.protein} protein)`
+        `- ${r.id}: "${escapePrompt(r.title)}" (${r.calories} kcal, ${escapePrompt(r.protein)} protein)`
       ).join('\n');
       sections.push(`## Available Recipes for Planning\n${recipeList}`);
     }

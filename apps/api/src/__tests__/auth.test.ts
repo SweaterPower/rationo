@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 
 // Mock the logger to avoid pino-pretty transport issues
 vi.mock('../middleware/logger', () => ({
-  pinoLogger: vi.fn().mockImplementation(async (c, next) => { await next(); }),
+  pinoLogger: vi.fn().mockImplementation(async (_c: any, next: any) => { await next(); }),
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
@@ -29,7 +29,7 @@ describe('auth middleware', () => {
     });
 
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.userId).toBe('test-user-123');
   });
 
@@ -59,5 +59,23 @@ describe('auth middleware', () => {
     });
 
     expect(res.status).toBe(401);
+  });
+
+  it('fails closed when AUTH_SECRET is missing in production', async () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.AUTH_SECRET;
+
+    const { authMiddleware } = await import('../middleware/auth');
+
+    const app = new Hono<{ Variables: { userId: string } }>();
+    app.use('*', authMiddleware);
+    app.get('/test', (c) => c.json({ ok: true }));
+
+    const res = await app.request('/test', {
+      headers: { 'X-User-Id': 'dev-user' },
+    });
+
+    // Production + no AUTH_SECRET must never fall back to dev-mode auth.
+    expect(res.status).toBe(500);
   });
 });

@@ -4,8 +4,9 @@ import { LlmConfigService } from '../services/index.js';
 import { LlmProviderService } from '../llm/provider.js';
 import { encrypt } from '../utils/encryption.js';
 import { llmConfigSchema, llmTestSchema } from '../types/validation.js';
+import { HTTPException } from 'hono/http-exception';
 
-const router = new Hono();
+const router = new Hono<{ Variables: { userId: string } }>();
 
 const configService = new LlmConfigService();
 const providerService = new LlmProviderService();
@@ -19,18 +20,14 @@ router.get('/config', async (c) => {
     return c.json({ success: true, data: null });
   }
 
-  // Mask the API key — show only last 4 characters
-  const maskedKey = config.apiKeyEncrypted.length > 4
-    ? `****${config.apiKeyEncrypted.slice(-4)}`
-    : '****';
-
+  // API key is encrypted at rest — never expose any part of it
   return c.json({
     success: true,
     data: {
       id: config.id,
       provider: config.provider,
       base_url: config.baseUrl,
-      api_key_masked: maskedKey,
+      api_key_masked: '****',
       model_name: config.modelName,
       max_tokens: config.maxTokens,
       temperature: config.temperature,
@@ -43,14 +40,33 @@ router.put('/config', zValidator('json', llmConfigSchema), async (c) => {
   const userId = c.get('userId') as string;
   const data = c.req.valid('json');
 
-  const encrypted = encrypt(data.api_key);
+  const existing = await configService.getConfig(userId);
+
+  let apiKeyEncrypted: string;
+  let apiKeyNonce: string;
+  let apiKeyTag: string;
+
+  if (data.api_key && data.api_key.trim().length > 0) {
+    // New key provided — encrypt it
+    const encrypted = encrypt(data.api_key);
+    apiKeyEncrypted = encrypted.encrypted;
+    apiKeyNonce = encrypted.nonce;
+    apiKeyTag = encrypted.tag;
+  } else if (existing) {
+    // Preserve the existing encrypted key
+    apiKeyEncrypted = existing.apiKeyEncrypted;
+    apiKeyNonce = existing.apiKeyNonce;
+    apiKeyTag = existing.apiKeyTag;
+  } else {
+    throw new HTTPException(400, { message: 'API key is required when creating an LLM config' });
+  }
 
   const config = await configService.upsertConfig(userId, {
     provider: data.provider,
     baseUrl: data.base_url,
-    apiKeyEncrypted: encrypted.encrypted,
-    apiKeyNonce: encrypted.nonce,
-    apiKeyTag: encrypted.tag,
+    apiKeyEncrypted,
+    apiKeyNonce,
+    apiKeyTag,
     modelName: data.model_name,
     maxTokens: data.max_tokens,
     temperature: data.temperature,
@@ -59,12 +75,12 @@ router.put('/config', zValidator('json', llmConfigSchema), async (c) => {
   return c.json({
     success: true,
     data: {
-      id: config.id,
-      provider: config.provider,
-      base_url: config.baseUrl,
-      model_name: config.modelName,
-      max_tokens: config.maxTokens,
-      temperature: config.temperature,
+      id: config!.id,
+      provider: config!.provider,
+      base_url: config!.baseUrl,
+      model_name: config!.modelName,
+      max_tokens: config!.maxTokens,
+      temperature: config!.temperature,
     },
   });
 });

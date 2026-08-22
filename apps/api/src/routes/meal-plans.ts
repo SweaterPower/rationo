@@ -1,53 +1,53 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { MealPlanService } from '../services/index.js';
-import { createMealPlanSchema } from '../types/validation.js';
 import { HTTPException } from 'hono/http-exception';
 import { getDb } from '@rationo/database';
 import { recipes } from '@rationo/database';
-import { eq } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 
-const router = new Hono();
+const router = new Hono<{ Variables: { userId: string } }>();
 
 const mealPlanService = new MealPlanService();
 
 // GET /api/meal-plans
 router.get('/', async (c) => {
-  const userId = c.get('userId') as string;
+  const userId = c.get('userId');
   const plans = await mealPlanService.listMealPlans(userId);
   return c.json({ success: true, data: plans });
 });
 
 // GET /api/meal-plans/:id
 router.get('/:id', async (c) => {
+  const userId = c.get('userId');
   const planId = c.req.param('id');
   const plan = await mealPlanService.getMealPlanWithItems(planId);
   if (!plan) {
     throw new HTTPException(404, { message: 'Meal plan not found' });
   }
+  if ((plan as any).userId !== userId) {
+    throw new HTTPException(403, { message: 'Forbidden' });
+  }
 
-  // Fetch recipe data for each item
+  // Fetch recipe data for each item in a single batched query
   const db = getDb();
   const items = (plan as any).items ?? [];
-  const recipeIds = [...new Set(items.map((item: any) => item.recipeId))];
+  const recipeIds = [...new Set(items.map((item: any) => item.recipeId))] as string[];
 
   const recipeMap: Record<string, any> = {};
   if (recipeIds.length > 0) {
-    for (const rid of recipeIds) {
-      const [recipe] = await db
-        .select({
-          id: recipes.id,
-          title: recipes.title,
-          sourceType: recipes.sourceType,
-          servings: recipes.servings,
-          nutritionClaimed: recipes.nutritionClaimed,
-          nutritionValidated: recipes.nutritionValidated,
-        })
-        .from(recipes)
-        .where(eq(recipes.id, rid));
-      if (recipe) {
-        recipeMap[rid] = recipe;
-      }
+    const rows = await db
+      .select({
+        id: recipes.id,
+        title: recipes.title,
+        sourceType: recipes.sourceType,
+        servings: recipes.servings,
+        nutritionClaimed: recipes.nutritionClaimed,
+        nutritionValidated: recipes.nutritionValidated,
+      })
+      .from(recipes)
+      .where(inArray(recipes.id, recipeIds));
+    for (const r of rows) {
+      recipeMap[r.id] = r;
     }
   }
 
@@ -68,9 +68,13 @@ router.get('/:id', async (c) => {
 
 // GET /api/meal-plans/:id/nutrition
 router.get('/:id/nutrition', async (c) => {
+  const userId = c.get('userId');
   const plan = await mealPlanService.getMealPlanWithItems(c.req.param('id'));
   if (!plan) {
     throw new HTTPException(404, { message: 'Meal plan not found' });
+  }
+  if ((plan as any).userId !== userId) {
+    throw new HTTPException(403, { message: 'Forbidden' });
   }
 
   // Aggregate nutrition from the plan's stored totals

@@ -60,9 +60,10 @@ interface AppState {
   setAppliedPlan: (plan: TentativeMealPlan) => void;
   moveMeal: (sourceSlotKey: string, targetSlotKey: string) => void;
   removeMealFromSlot: (date: string, slot: string) => void;
+  duplicateMeal: (date: string, slot: string) => void;
   startPlanning: () => Promise<void>;
   applyPlan: () => Promise<void>;
-  finalizePlan: () => Promise<void>;
+  finalizePlan: () => Promise<string | null | undefined>;
   setError: (err: string | null) => void;
 }
 
@@ -123,13 +124,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ loading: true });
     const res = await api.listSessions();
     if (res.success && res.data) {
-      const sessions = (res.data as any[]).map((s) => ({
-        id: s.id,
-        status: s.status,
-        context: s.context ?? { phase: 'suggesting_recipes' as const, recipeCounter: 0, recipes: {}, tentativePlan: null, appliedPlan: null },
-        messages: [],
-        tabState: { activeTab: 'chat' as const, recipesEnabled: false, mealPlanEnabled: false },
-      }));
+      const sessions = (res.data as any[]).map((s) => {
+        const ctx = s.context ?? { phase: 'suggesting_recipes' as const, recipeCounter: 0, recipes: {}, tentativePlan: null, appliedPlan: null };
+        const recipeCount = ctx.recipes ? Object.keys(ctx.recipes).length : 0;
+        return {
+          id: s.id,
+          status: s.status,
+          context: ctx,
+          messages: [],
+          tabState: {
+            activeTab: 'chat' as const,
+            recipesEnabled: recipeCount > 0,
+            mealPlanEnabled: (ctx.phase ?? 'suggesting_recipes') === 'planning',
+          },
+        };
+      });
       set({ sessions, loading: false });
     } else {
       set({ loading: false });
@@ -423,6 +432,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
+  duplicateMeal: (date, slot) => {
+    const { activeSessionId } = get();
+    if (!activeSessionId) return;
+
+    set((state) => ({
+      sessions: state.sessions.map((s) => {
+        if (s.id !== activeSessionId) return s;
+        const plan = s.context.appliedPlan ?? s.context.tentativePlan;
+        if (!plan) return s;
+
+        const day = plan.days.find((d) => d.date === date);
+        const sourceMeal = day?.meals.find((m) => m.slot === slot && m.date === date);
+        if (!day || !sourceMeal) return s;
+
+        // Copy into the first empty slot in the same day, if any
+        const allSlots: MealSlot[] = ['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2'];
+        const used = new Set(day.meals.map((m) => m.slot));
+        const nextEmpty = allSlots.find((s) => !used.has(s));
+        if (!nextEmpty) return s;
+
+        const newPlan = structuredClone(plan);
+        const newDay = newPlan.days.find((d) => d.date === date)!;
+        newDay.meals.push({ ...sourceMeal, slot: nextEmpty });
+
+        const contextKey = s.context.appliedPlan ? 'appliedPlan' : 'tentativePlan';
+        return {
+          ...s,
+          context: { ...s.context, [contextKey]: newPlan },
+        };
+      }),
+    }));
+  },
+
   startPlanning: async () => {
     const { activeSessionId } = get();
     if (!activeSessionId) return;
@@ -462,18 +504,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   finalizePlan: async () => {
     const { activeSessionId } = get();
-    if (!activeSessionId) return;
+    if (!activeSessionId) return undefined;
     set({ loading: true });
     const res = await api.finalizePlan(activeSessionId);
-    if (res.success) {
+    if (res.success && res.data) {
+      const planId = (res.data as any)?.mealPlan?.id ?? (res.data as any)?.data?.id;
       set((state) => ({
         sessions: state.sessions.map((s) =>
           s.id === activeSessionId ? { ...s, status: 'completed' } : s,
         ),
         loading: false,
       }));
+      return planId ?? '';
     } else {
       set({ loading: false, error: res.error });
+      return null;
     }
   },
 }));

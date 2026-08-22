@@ -1,6 +1,19 @@
 import { z } from 'zod';
 import { tool } from 'ai';
-import { cacheGet, cacheSet, recipeSearchCacheKey, recipeDetailCacheKey, RECIPE_TTL } from '../utils/cache.js';
+import { cacheGet, cacheSet, recipeSearchCacheKey, RECIPE_TTL } from '../utils/cache.js';
+
+const FETCH_TIMEOUT_MS = 15_000;
+
+/** Fetch with a hard timeout so a hung upstream never hangs the request. */
+function fetchJson(url: string, init?: RequestInit): Promise<any> {
+  return fetch(url, {
+    ...init,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  }).then(async (res) => {
+    if (!res.ok) throw new Error(`Request failed with status ${res.status}`);
+    return res.json();
+  });
+}
 
 /**
  * LLM Tool Definitions
@@ -31,11 +44,10 @@ export const searchRecipesTool = tool({
     if (!spoonacularKey) {
       // Fallback to TheMealDB
       try {
-        const res = await fetch(
+        const data = await fetchJson(
           `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`,
         );
-        const data = await res.json();
-        const results = (data.meals ?? []).slice(0, maxResults ?? 5).map((meal: any) => ({
+        const results = ((data.meals ?? []) as any[]).slice(0, maxResults ?? 5).map((meal: any) => ({
           id: `themealdb-${meal.idMeal}`,
           source: 'themealdb',
           title: meal.strMeal,
@@ -65,9 +77,10 @@ export const searchRecipesTool = tool({
 
       const res = await fetch(
         `https://api.spoonacular.com/recipes/complexSearch?${params.toString()}`,
+        { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
       );
       if (!res.ok) throw new Error(`Spoonacular responded with ${res.status}`);
-      const data = await res.json();
+      const data = (await res.json()) as { results?: any[] };
       const results = data.results ?? [];
       await cacheSet(cacheKey, results, RECIPE_TTL);
       return results;
@@ -97,10 +110,9 @@ export const getRecipeDetailTool = tool({
 
     if (source === 'themealdb') {
       const mealId = recipeId.replace('themealdb-', '');
-      const res = await fetch(
+      const data = await fetchJson(
         `https://www.themealdb.com/api/json/v1/1/lookup.php?i=${mealId}`,
       );
-      const data = await res.json();
       return data.meals?.[0] ?? { error: 'Recipe not found in TheMealDB' };
     }
 
@@ -132,9 +144,10 @@ export const webSearchRecipesTool = tool({
   parameters: z.object({
     query: z.string().describe('Search query for a recipe'),
   }),
-  execute: async ({ query }) => {
+  execute: async ({ query: _query }) => {
     // This would use a web search API like SerpAPI or Tavily
     // For now, return a fallback message
+    void _query;
     return {
       note: 'Web search is not yet configured. Please try a different search query or describe the recipe you want.',
       fallback: true,

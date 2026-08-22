@@ -1,4 +1,5 @@
 import { Queue, Worker, type Job } from 'bullmq';
+import type { ConnectionOptions } from 'bullmq';
 import { ValidationService, type ValidationRequest, type ValidationResponse } from './validation-service.js';
 import { getRedis } from '../utils/cache.js';
 import { logger } from '../middleware/logger.js';
@@ -12,10 +13,11 @@ function getQueue(): Queue {
   if (!validationQueue) {
     const redis = getRedis();
     validationQueue = new Queue(VALIDATION_QUEUE, {
-      connection: redis,
+      // BullMQ bundles its own ioredis copy; our shared client is runtime-compatible.
+      connection: redis as unknown as ConnectionOptions,
       defaultJobOptions: {
         attempts: 2,
-        backoff: { type: 'exponential', delay: 2000 },
+        backoff: { type: 'exponential', delay: 2000 } as const,
         removeOnComplete: 100,      // keep last 100 completed
         removeOnFail: 50,           // keep last 50 failed
       },
@@ -35,7 +37,7 @@ function getWorker(): Worker {
         return result;
       },
       {
-        connection: redis,
+        connection: redis as unknown as ConnectionOptions,
         concurrency: 5, // validate up to 5 recipes in parallel
       },
     );

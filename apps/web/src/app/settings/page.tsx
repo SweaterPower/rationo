@@ -46,7 +46,17 @@ export default function SettingsPage() {
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
-    const res = await api.saveLlmConfig({ base_url: baseUrl, api_key: apiKey, model_name: modelName, max_tokens: maxTokens, temperature });
+    const payload: Record<string, unknown> = {
+      base_url: baseUrl,
+      model_name: modelName,
+      max_tokens: maxTokens,
+      temperature,
+    };
+    // Only send api_key if the user entered a new one (preserve existing on blank)
+    if (apiKey.trim().length > 0) {
+      payload.api_key = apiKey;
+    }
+    const res = await api.saveLlmConfig(payload);
     setSaving(false);
     if (res.success) {
       setSuccessMsg('LLM config saved');

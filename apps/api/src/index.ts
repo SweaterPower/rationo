@@ -20,6 +20,15 @@ const app = new Hono();
 app.use('*', cors());
 app.use('*', pinoLogger);
 
+// Body size limit: 100KB max for request bodies
+app.use('*', async (c, next) => {
+  const contentLength = parseInt(c.req.header('Content-Length') ?? '0', 10);
+  if (contentLength > 102_400) {
+    return c.json({ success: false, error: 'Request body too large (max 100KB)' }, 413);
+  }
+  await next();
+});
+
 // Health check (no auth)
 app.get('/api/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }));
 

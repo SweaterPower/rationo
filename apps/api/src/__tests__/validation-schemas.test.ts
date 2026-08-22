@@ -4,9 +4,9 @@ describe('validation schemas', () => {
   it('updateProfileSchema validates correct data', async () => {
     const { updateProfileSchema } = await import('../types/validation');
     const data = {
-      dietary_restrictions: ['Vegetarian', 'Gluten-Free'],
+      dietaryRestrictions: ['Vegetarian', 'Gluten-Free'],
       allergies: ['peanuts'],
-      meals_per_day: 3,
+      mealsPerDay: 3,
     };
     const result = updateProfileSchema.safeParse(data);
     expect(result.success).toBe(true);
@@ -14,22 +14,22 @@ describe('validation schemas', () => {
 
   it('updateProfileSchema rejects calorie target out of range', async () => {
     const { updateProfileSchema } = await import('../types/validation');
-    const result = updateProfileSchema.safeParse({ daily_calorie_target: 0 });
+    const result = updateProfileSchema.safeParse({ dailyCalorieTarget: 0 });
     expect(result.success).toBe(false);
   });
 
   it('updateProfileSchema allows null for optional numeric fields', async () => {
     const { updateProfileSchema } = await import('../types/validation');
     const result = updateProfileSchema.safeParse({
-      daily_calorie_target: null,
-      protein_pct: null,
+      dailyCalorieTarget: null,
+      proteinPct: null,
     });
     expect(result.success).toBe(true);
   });
 
-  it('updateProfileSchema rejects meals_per_day > 6', async () => {
+  it('updateProfileSchema rejects mealsPerDay > 6', async () => {
     const { updateProfileSchema } = await import('../types/validation');
-    const result = updateProfileSchema.safeParse({ meals_per_day: 10 });
+    const result = updateProfileSchema.safeParse({ mealsPerDay: 10 });
     expect(result.success).toBe(false);
   });
 

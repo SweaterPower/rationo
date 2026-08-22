@@ -1,5 +1,5 @@
 import { createOpenAI } from '@ai-sdk/openai';
-import { streamText, generateText } from 'ai';
+import { streamText, generateText, type CoreMessage } from 'ai';
 import type { LlmConfigWithKey, LlmTestResult } from '@rationo/shared';
 import { decrypt } from '../utils/encryption.js';
 import { LlmConfigService } from '../services/index.js';
@@ -69,18 +69,21 @@ export class LlmProviderService {
    * Returns the streamText result for the caller to iterate.
    */
   createStreamResult(config: LlmConfigWithKey, options: {
-    messages: Array<{ role: 'user' | 'assistant' | 'system' | 'tool'; content: string }>;
+    messages: Array<{ role: string; content: string }>;
     tools?: Record<string, any>;
+    abortSignal?: AbortSignal;
   }) {
     const provider = this.createProvider(config);
     const model = provider(config.model_name);
 
     return streamText({
       model,
-      messages: options.messages,
+      messages: options.messages as CoreMessage[],
       tools: options.tools,
       temperature: config.temperature,
       maxTokens: config.max_tokens,
+      maxSteps: 5, // Allow LLM up to 5 tool-call → response cycles per user message
+      abortSignal: options.abortSignal,
     });
   }
 

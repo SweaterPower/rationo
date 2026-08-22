@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, integer, timestamp, jsonb, boolean, date, numeric } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, integer, timestamp, jsonb, boolean, date, numeric, index } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 // ── Users ──────────────────────────────────────────────────────────────────
@@ -65,7 +65,9 @@ export const chatSessions = pgTable('chat_sessions', {
   metadata: jsonb('metadata').default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  userIdIdx: index('idx_chat_sessions_user_id').on(table.userId),
+}));
 
 // ── Chat Messages ──────────────────────────────────────────────────────────
 export const chatMessages = pgTable('chat_messages', {
@@ -77,7 +79,9 @@ export const chatMessages = pgTable('chat_messages', {
   content: text('content'),
   toolCalls: jsonb('tool_calls'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  sessionIdIdx: index('idx_chat_messages_session_id').on(table.sessionId),
+}));
 
 // ── Recipes ────────────────────────────────────────────────────────────────
 export const recipes = pgTable('recipes', {
@@ -116,7 +120,10 @@ export const mealPlans = pgTable('meal_plans', {
   totalNutrition: jsonb('total_nutrition'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  userIdIdx: index('idx_meal_plans_user_id').on(table.userId),
+  chatSessionIdIdx: index('idx_meal_plans_chat_session_id').on(table.chatSessionId),
+}));
 
 // ── Meal Plan Items ────────────────────────────────────────────────────────
 export const mealPlanItems = pgTable('meal_plan_items', {
@@ -132,7 +139,10 @@ export const mealPlanItems = pgTable('meal_plan_items', {
   servingsPlanned: integer('servings_planned').default(1),
   notes: text('notes'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => ({
+  mealPlanIdIdx: index('idx_meal_plan_items_meal_plan_id').on(table.mealPlanId),
+  recipeIdIdx: index('idx_meal_plan_items_recipe_id').on(table.recipeId),
+}));
 
 // ── Nutrition Cache ────────────────────────────────────────────────────────
 export const nutritionCache = pgTable('nutrition_cache', {

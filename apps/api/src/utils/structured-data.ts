@@ -1,4 +1,5 @@
 import type { RecipeBlock, MealPlanBlock } from '@rationo/shared';
+import { logger } from '../middleware/logger.js';
 
 /**
  * Structured Data Parser
@@ -113,10 +114,17 @@ export interface ParsedStructuredData {
  * Parse all structured data blocks from an LLM response.
  */
 export function parseStructuredData(text: string): ParsedStructuredData {
-  return {
-    recipes: parseRecipeBlocks(text),
-    mealPlans: parseMealPlanBlocks(text),
-  };
+  const recipes = parseRecipeBlocks(text);
+  const mealPlans = parseMealPlanBlocks(text);
+
+  if (recipes.length > 0) {
+    logger.info({ recipeCount: recipes.length }, 'Parsed recipe blocks from LLM response');
+  }
+  if (mealPlans.length > 0) {
+    logger.info({ mealPlanCount: mealPlans.length }, 'Parsed meal plan blocks from LLM response');
+  }
+
+  return { recipes, mealPlans };
 }
 
 /**

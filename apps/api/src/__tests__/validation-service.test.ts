@@ -15,6 +15,10 @@ vi.mock('../utils/ingredient-parser', () => ({
     { quantity: 2, unit: 'tbsp', ingredient: 'olive oil', original: '2 tbsp olive oil' },
   ]),
   normalizeForSearch: vi.fn((p: any) => p.ingredient),
+  quantityToGrams: vi.fn((p: any) => {
+    // Simulate the real converter for the fixture data
+    return p.quantity * (p.unit === 'cup' ? 150 : 14);
+  }),
 }));
 
 vi.mock('../utils/edamam', () => ({

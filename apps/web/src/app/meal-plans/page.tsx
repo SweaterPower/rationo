@@ -34,7 +34,7 @@ export default function MealPlansPage() {
               className="block border border-[var(--border)] rounded-lg p-4 hover:shadow-md transition-shadow">
               <h2 className="font-semibold">{plan.title ?? 'Meal Plan'}</h2>
               <p className="text-sm text-[var(--muted-foreground)] mt-1">
-                {plan.start_date} → {plan.end_date}
+                {plan.startDate} → {plan.endDate}
               </p>
               <span className="text-xs mt-2 inline-block px-2 py-0.5 rounded-full bg-[var(--muted)] text-[var(--muted-foreground)]">
                 {plan.status}

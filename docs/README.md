@@ -29,6 +29,11 @@ Rationo is an AI-assisted meal planning application that combines LLM-driven rec
 
 ## Project Status
 
-**Phase:** Planning / Pre-development
+**Phase:** Core implementation complete. The full architecture (chat, recipe grounding,
+validation, meal-plan finalization, self-hosting) is implemented; focus is on upstream
+reliability, edge-case hardening, and end-to-end validation.
 
-Initial documentation and architecture design are complete. Ready for implementation.
+This document describes the original design intent. During implementation some decisions
+evoked from it — notably the LLM provider supports **OpenAI-compatible endpoints only**
+(no Anthropic/Google), which is a deliberate choice for personal self-hosting. Where the
+code intentionally diverges from this document, the code is authoritative.

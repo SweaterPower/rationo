@@ -27,15 +27,15 @@ export default function ProfilePage() {
       const res = await api.getProfile();
       if (res.success && res.data) {
         const p = res.data as any;
-        setDietaryRestrictions(p.dietary_restrictions ?? []);
+        setDietaryRestrictions(p.dietaryRestrictions ?? []);
         setAllergies(p.allergies ?? []);
-        setDisliked(p.disliked_ingredients ?? []);
-        setCuisines(p.preferred_cuisines ?? []);
-        setCalorieTarget(p.daily_calorie_target ?? '');
-        setProteinPct(p.protein_pct ?? '');
-        setFatPct(p.fat_pct ?? '');
-        setCarbPct(p.carb_pct ?? '');
-        setMealsPerDay(p.meals_per_day ?? 3);
+        setDisliked(p.dislikedIngredients ?? []);
+        setCuisines(p.preferredCuisines ?? []);
+        setCalorieTarget(p.dailyCalorieTarget ?? '');
+        setProteinPct(p.proteinPct ?? '');
+        setFatPct(p.fatPct ?? '');
+        setCarbPct(p.carbPct ?? '');
+        setMealsPerDay(p.mealsPerDay ?? 3);
       }
     }
     load();
@@ -57,15 +57,15 @@ export default function ProfilePage() {
     setSaving(true);
     setError(null);
     const res = await api.updateProfile({
-      dietary_restrictions: dietaryRestrictions,
+      dietaryRestrictions: dietaryRestrictions,
       allergies,
-      disliked_ingredients: disliked,
-      preferred_cuisines: cuisines,
-      daily_calorie_target: calorieTarget || null,
-      protein_pct: proteinPct || null,
-      fat_pct: fatPct || null,
-      carb_pct: carbPct || null,
-      meals_per_day: mealsPerDay,
+      dislikedIngredients: disliked,
+      preferredCuisines: cuisines,
+      dailyCalorieTarget: calorieTarget || null,
+      proteinPct: proteinPct || null,
+      fatPct: fatPct || null,
+      carbPct: carbPct || null,
+      mealsPerDay: mealsPerDay,
     });
     setSaving(false);
     if (res.success) setSuccessMsg('Profile saved');

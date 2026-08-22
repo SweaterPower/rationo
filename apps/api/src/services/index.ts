@@ -1,7 +1,8 @@
 import { getDb } from '@rationo/database';
-import { users, userProfiles, userLlmConfigs, chatSessions, recipes, mealPlans, mealPlanItems, chatMessages } from '@rationo/database';
-import { eq, and, desc } from 'drizzle-orm';
-import type { UserProfile } from '@rationo/shared';
+import { userProfiles, userLlmConfigs, chatSessions, recipes, mealPlans, mealPlanItems, chatMessages } from '@rationo/database';
+import { eq, desc } from 'drizzle-orm';
+import type { UserProfile, ParsedRecipe } from '@rationo/shared';
+import { logger } from '../middleware/logger.js';
 
 export class UserProfileService {
   async getProfile(userId: string) {
@@ -27,7 +28,7 @@ export class UserProfileService {
 
     const [profile] = await db
       .update(userProfiles)
-      .set({ ...data, updatedAt: new Date() })
+      .set({ ...data, updatedAt: new Date() } as any)
       .where(eq(userProfiles.userId, userId))
       .returning();
     return profile;
@@ -67,7 +68,7 @@ export class LlmConfigService {
 
     const [config] = await db
       .update(userLlmConfigs)
-      .set({ ...data, updatedAt: new Date() })
+      .set({ ...data, updatedAt: new Date() } as any)
       .where(eq(userLlmConfigs.userId, userId))
       .returning();
     return config;
@@ -193,7 +194,7 @@ export class MealPlanService {
     if (data.items && data.items.length > 0) {
       await db.insert(mealPlanItems).values(
         data.items.map(item => ({
-          mealPlanId: plan.id,
+          mealPlanId: plan!.id,
           recipeId: item.recipeId,
           date: item.date,
           mealSlot: item.mealSlot,
@@ -236,5 +237,176 @@ export class MealPlanService {
       .from(mealPlans)
       .where(eq(mealPlans.userId, userId))
       .orderBy(desc(mealPlans.createdAt));
+  }
+
+  /**
+   * Finalize a meal plan: persist recipes from session context, create the meal plan,
+   * and archive the session — all in a single transaction.
+   */
+  async finalizePlan(
+    userId: string,
+    sessionId: string,
+    plan: {
+      start_date: string;
+      end_date: string;
+      days: Array<{
+        date: string;
+        meals: Array<{ recipe_id: string; slot: string; servings: number }>;
+      }>;
+    },
+    sessionRecipes: Record<string, ParsedRecipe>,
+  ) {
+    const db = getDb();
+
+    return db.transaction(async (tx) => {
+      // ── Idempotency: if this session already produced a plan, don't create a second one. ──
+      const [existingPlan] = await tx
+        .select()
+        .from(mealPlans)
+        .where(eq(mealPlans.chatSessionId, sessionId));
+      if (existingPlan) {
+        return { mealPlan: existingPlan, items: [], duplicate: true };
+      }
+
+      // Build a mapping from session recipe IDs (e.g. "recipe_1") to DB UUIDs
+      const recipeIdMap: Record<string, string> = {};
+
+      for (const [sessionRecipeId, recipe] of Object.entries(sessionRecipes)) {
+        const [inserted] = await tx
+          .insert(recipes)
+          .values({
+            sourceId: recipe.source_id ?? sessionRecipeId,
+            sourceType: recipe.source,
+            sourceUrl: recipe.source_url ?? null,
+            title: recipe.title,
+            servings: recipe.servings,
+            prepTimeMinutes: recipe.prep_time,
+            cookTimeMinutes: recipe.cook_time,
+            ingredients: recipe.ingredients,
+            instructions: recipe.instructions,
+            nutritionClaimed: {
+              calories: recipe.calories,
+              protein: recipe.protein,
+              fat: recipe.fat,
+              carbs: recipe.carbs,
+            },
+            nutritionValidated: recipe.nutritionValidated ?? null,
+            isLlmGenerated: recipe.source === 'llm_generated',
+          } as any)
+          .returning({ id: recipes.id });
+
+        recipeIdMap[sessionRecipeId] = inserted!.id;
+      }
+
+      // Choose per-recipe nutrition: validated (ground truth) > claimed
+      // These are per-serving values stored on the recipe.
+      const recipeNutrition: Record<string, {
+        calories: number; protein: number; fat: number; carbs: number;
+      } | null> = {};
+      for (const [id, recipe] of Object.entries(sessionRecipes)) {
+        if (recipe.nutritionValidated) {
+          recipeNutrition[id] = {
+            calories: recipe.nutritionValidated.calories,
+            protein: recipe.nutritionValidated.protein,
+            fat: recipe.nutritionValidated.fat,
+            carbs: recipe.nutritionValidated.carbs,
+          };
+        } else {
+          recipeNutrition[id] = {
+            calories: recipe.calories,
+            protein: parseFloat(recipe.protein ?? '0'),
+            fat: parseFloat(recipe.fat ?? '0'),
+            carbs: parseFloat(recipe.carbs ?? '0'),
+          };
+        }
+      }
+
+      // Build meal plan items with mapped recipe IDs
+      const mealPlanItemsData = (plan.days ?? []).flatMap((day) =>
+        day.meals.map((meal) => {
+          const dbRecipeId = recipeIdMap[meal.recipe_id];
+          if (!dbRecipeId) {
+            logger.warn({ sessionRecipeId: meal.recipe_id }, 'Recipe not found in context during finalization — skipping');
+            return null;
+          }
+          return {
+            recipeId: dbRecipeId,
+            sessionRecipeId: meal.recipe_id,
+            date: day.date,
+            mealSlot: meal.slot,
+            servingsPlanned: meal.servings,
+          };
+        }).flat()
+      ).filter(Boolean) as Array<{ recipeId: string; sessionRecipeId: string; date: string; mealSlot: string; servingsPlanned: number }>;
+
+      // Aggregate nutrition: per-day and total, scaled by servings planned.
+      const dayTotals: Record<string, { calories: number; protein: number; fat: number; carbs: number }> = {};
+      const total = { calories: 0, protein: 0, fat: 0, carbs: 0 };
+      for (const item of mealPlanItemsData) {
+        const perServing = recipeNutrition[item.sessionRecipeId];
+        if (!perServing) continue;
+        const acc = (dayTotals[item.date] ??= { calories: 0, protein: 0, fat: 0, carbs: 0 });
+        const mult = item.servingsPlanned;
+        acc.calories += perServing.calories * mult;
+        acc.protein += perServing.protein * mult;
+        acc.fat += perServing.fat * mult;
+        acc.carbs += perServing.carbs * mult;
+        total.calories += perServing.calories * mult;
+        total.protein += perServing.protein * mult;
+        total.fat += perServing.fat * mult;
+        total.carbs += perServing.carbs * mult;
+      }
+      const round2 = (n: number) => Math.round(n * 100) / 100;
+      const roundedDays: Record<string, typeof total> = {};
+      for (const [date, d] of Object.entries(dayTotals)) {
+        roundedDays[date] = {
+          calories: round2(d.calories),
+          protein: round2(d.protein),
+          fat: round2(d.fat),
+          carbs: round2(d.carbs),
+        };
+      }
+      const roundedTotal = {
+        calories: round2(total.calories),
+        protein: round2(total.protein),
+        fat: round2(total.fat),
+        carbs: round2(total.carbs),
+      };
+
+      // Create the meal plan with aggregated nutrition totals
+      const [mealPlan] = await tx
+        .insert(mealPlans)
+        .values({
+          userId,
+          chatSessionId: sessionId,
+          title: `Meal Plan (${plan.start_date} - ${plan.end_date})`,
+          startDate: plan.start_date,
+          endDate: plan.end_date,
+          status: 'active',
+          dailyNutritionTotals: roundedDays,
+          totalNutrition: roundedTotal,
+        } as any)
+        .returning();
+
+      if (mealPlanItemsData.length > 0) {
+        await tx.insert(mealPlanItems).values(
+          mealPlanItemsData.map(({ sessionRecipeId: _sr, ...item }) => ({
+            mealPlanId: mealPlan!.id,
+            recipeId: item.recipeId,
+            date: item.date,
+            mealSlot: item.mealSlot,
+            servingsPlanned: item.servingsPlanned,
+          })) as any,
+        );
+      }
+
+      // Archive the session
+      await tx
+        .update(chatSessions)
+        .set({ status: 'completed', updatedAt: new Date() })
+        .where(eq(chatSessions.id, sessionId));
+
+      return { mealPlan, items: [] };
+    });
   }
 }

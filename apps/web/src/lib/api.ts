@@ -19,14 +19,27 @@ export class ApiClient {
       'X-User-Id': this.userId,
     };
 
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.name === 'TimeoutError' ? 'Request timed out' : `Network error: ${err?.message ?? 'unreachable API'}`,
+      };
+    }
 
-    const json = await res.json();
-    return json;
+    try {
+      const json = await res.json();
+      return json;
+    } catch {
+      return { success: false, error: `API returned HTTP ${res.status}` };
+    }
   }
 
   // Profile
@@ -91,15 +104,22 @@ export class ApiClient {
       Accept: 'text/event-stream',
     };
 
-    const res = await fetch(`${this.baseUrl}/chat/sessions/${sessionId}/messages`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ content }),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}/chat/sessions/${sessionId}/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ content }),
+        signal: AbortSignal.timeout(120_000),
+      });
+    } catch (err: any) {
+      callbacks.onError(err?.name === 'TimeoutError' ? 'Request timed out' : `Network error: ${err?.message ?? 'unreachable API'}`);
+      return;
+    }
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-      callbacks.onError(err.error ?? `Request failed with status ${res.status}`);
+      callbacks.onError((err as any).error ?? `Request failed with status ${res.status}`);
       return;
     }
 
@@ -112,6 +132,7 @@ export class ApiClient {
     const decoder = new TextDecoder();
     let buffer = '';
     let fullText = '';
+    let receivedTerminal = false;
 
     try {
       while (true) {
@@ -135,8 +156,10 @@ export class ApiClient {
               } else if (event.type === 'tool-result') {
                 // Tool result received
               } else if (event.type === 'done') {
+                receivedTerminal = true;
                 callbacks.onDone(event.content ?? fullText);
               } else if (event.type === 'error') {
+                receivedTerminal = true;
                 callbacks.onError(event.error ?? 'Unknown error');
               }
             } catch {
@@ -144,6 +167,10 @@ export class ApiClient {
             }
           }
         }
+      }
+      // Stream ended without a terminal event (e.g. abrupt close) — unblock the caller
+      if (!receivedTerminal) {
+        callbacks.onDone(fullText);
       }
     } catch (err: any) {
       callbacks.onError(err.message ?? 'Stream reading failed');

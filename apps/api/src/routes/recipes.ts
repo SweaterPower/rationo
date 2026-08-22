@@ -1,14 +1,20 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
-import { searchRecipesSchema } from '../types/validation.js';
+import { searchRecipesSchema, extractUrlSchema } from '../types/validation.js';
 import { HTTPException } from 'hono/http-exception';
 import { logger } from '../middleware/logger.js';
+import { cacheGet, cacheSet, recipeSearchCacheKey, RECIPE_TTL } from '../utils/cache.js';
 
-const router = new Hono();
+const router = new Hono<{ Variables: { userId: string } }>();
 
 // POST /api/recipes/search
 router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
   const { query, cuisine, diet, intolerances, maxCalories, maxResults } = c.req.valid('json');
+
+  // Check cache first
+  const cacheKey = recipeSearchCacheKey(query, { cuisine, diet, intolerances });
+  const cached = await cacheGet<any[]>(cacheKey);
+  if (cached) return c.json({ success: true, data: cached });
 
   // Check if Spoonacular API key is configured
   const spoonacularKey = process.env.SPOONACULAR_API_KEY;
@@ -34,13 +40,16 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
 
     const res = await fetch(
       `https://api.spoonacular.com/recipes/complexSearch?${params.toString()}`,
+      { signal: AbortSignal.timeout(15_000) },
     );
     if (!res.ok) {
       throw new Error(`Spoonacular responded with ${res.status}`);
     }
 
-    const data = await res.json();
-    return c.json({ success: true, data: data.results ?? [] });
+    const data = (await res.json()) as { results?: any[] };
+    const results = data.results ?? [];
+    await cacheSet(cacheKey, results, RECIPE_TTL);
+    return c.json({ success: true, data: results });
   } catch (err: any) {
     logger.error({ err, message: err.message }, 'Spoonacular search failed');
 
@@ -48,8 +57,9 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
     try {
       const res = await fetch(
         `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`,
+        { signal: AbortSignal.timeout(15_000) },
       );
-      const data = await res.json();
+      const data = (await res.json()) as { meals?: any[] };
       const meals = (data.meals ?? []).map((meal: any) => ({
         id: `themealdb-${meal.idMeal}`,
         source: 'themealdb' as const,
@@ -59,6 +69,7 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
         source_id: meal.idMeal,
         source_url: meal.strSource,
       }));
+      await cacheSet(cacheKey, meals, RECIPE_TTL);
       return c.json({ success: true, data: meals });
     } catch (fallbackErr: any) {
       logger.error({ err: fallbackErr }, 'TheMealDB fallback also failed');
@@ -90,11 +101,8 @@ router.get('/:id', async (c) => {
 });
 
 // POST /api/recipes/extract
-router.post('/extract', async (c) => {
-  const { url } = await c.req.json();
-  if (!url) {
-    throw new HTTPException(400, { message: 'URL is required' });
-  }
+router.post('/extract', zValidator('json', extractUrlSchema), async (c) => {
+  const { url } = c.req.valid('json');
 
   const spoonacularKey = process.env.SPOONACULAR_API_KEY;
   if (!spoonacularKey) {
@@ -104,9 +112,10 @@ router.post('/extract', async (c) => {
   try {
     const res = await fetch(
       `https://api.spoonacular.com/recipes/extract?apiKey=${spoonacularKey}&url=${encodeURIComponent(url)}`,
+      { signal: AbortSignal.timeout(15_000) },
     );
     if (!res.ok) throw new Error(`Extract failed: ${res.status}`);
-    const data = await res.json();
+    const data = (await res.json()) as any;
     return c.json({ success: true, data });
   } catch (err: any) {
     logger.error({ err }, 'Recipe URL extraction failed');

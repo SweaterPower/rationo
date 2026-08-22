@@ -90,4 +90,34 @@ describe('ingredient-parser', () => {
     const normalized = normalizeForSearch(parsed);
     expect(normalized).toBeTruthy();
   });
+
+  it('quantityToGrams converts mass units directly', async () => {
+    const { parseIngredient, quantityToGrams } = await import('../utils/ingredient-parser');
+    expect(quantityToGrams(parseIngredient('100 g chicken'))).toBeCloseTo(100, 5);
+    expect(quantityToGrams(parseIngredient('1 kg rice'))).toBeCloseTo(1000, 3);
+    expect(quantityToGrams(parseIngredient('8 oz beef'))).toBeCloseTo(8 * 28.35, 3);
+    expect(quantityToGrams(parseIngredient('1 lb flour'))).toBeCloseTo(453.592, 3);
+  });
+
+  it('quantityToGrams converts volume units using density', async () => {
+    const { parseIngredient, quantityToGrams } = await import('../utils/ingredient-parser');
+    // 1 cup water ≈ 236.6 g; 1 cup flour ≈ 236.6 * 0.55 ≈ 130 g
+    const water = quantityToGrams(parseIngredient('1 cup water'))!;
+    expect(water).toBeGreaterThan(200);
+    expect(water).toBeLessThan(260);
+    const flour = quantityToGrams(parseIngredient('1 cup flour'))!;
+    expect(flour).toBeGreaterThan(100);
+    expect(flour).toBeLessThan(160);
+    // 1 tbsp oil ≈ 15 * 0.92 ≈ 13.8 g
+    const oil = quantityToGrams(parseIngredient('1 tbsp olive oil'))!;
+    expect(oil).toBeGreaterThan(10);
+    expect(oil).toBeLessThan(20);
+  });
+
+  it('quantityToGrams returns null for countable units or missing quantity', async () => {
+    const { parseIngredient, quantityToGrams } = await import('../utils/ingredient-parser');
+    expect(quantityToGrams(parseIngredient('3 cloves garlic'))).toBeNull();
+    expect(quantityToGrams(parseIngredient('2 slices bread'))).toBeNull();
+    expect(quantityToGrams(parseIngredient('salt to taste'))).toBeNull();
+  });
 });

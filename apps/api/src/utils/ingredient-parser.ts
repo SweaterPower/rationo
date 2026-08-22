@@ -109,6 +109,87 @@ export function parseIngredients(inputs: string[]): ParsedIngredient[] {
 }
 
 /**
+ * Approximate US-cup volume in grams for water-like density (236.6 g).
+ * Used to convert volumetric ingredient quantities to a mass so USDA's
+ * per-100g nutrient values can be scaled correctly.
+ */
+const GRAMS_PER_CUP_WATER = 236.588;
+
+// Approximate bulk density (g/ml) for common food categories. Many are close
+// to water (1.0 g/ml). These are deliberate engineering approximations — the
+// goal is to be *in the right ballpark* rather than 1×…100× off.
+function densityGramsPerMl(ingredient: string): number {
+  const s = ingredient.toLowerCase();
+  if (/(flour|sugar|oat|grain|rice|pasta|semolina)/.test(s)) return 0.55;
+  if (/(milk|water|broth|stock|cream|juice|wine)/.test(s)) return 1.0;
+  if (/(oil|butter|honey|syrup)/.test(s)) return 0.92;
+  if (/((^|\s)salt|salt$)/.test(s)) return 1.2;
+  if (/(vegetable|lettuce|spinach|leafy|greens)/.test(s)) return 0.35;
+  return 0.6; // default for chopped/dry goods
+}
+
+/**
+ * Convert a parsed ingredient's { quantity, unit } to an approximate GRAMS
+ * amount so USDA's per-100g nutrient values can be scaled correctly.
+ * Returns null when the unit can't be converted reliably (countable units
+ * like clove/piece/slice, or when no unit is present).
+ */
+export function quantityToGrams(parsed: ParsedIngredient): number | null {
+  if (!parsed.quantity) return null;
+  const q = parsed.quantity;
+  const unit = parsed.unit;
+  if (!unit) return null;
+
+  // Mass units — direct
+  switch (unit) {
+    case 'g':
+    case 'gram':
+    case 'grams':
+      return q;
+    case 'kg':
+    case 'kilogram':
+    case 'kilograms':
+      return q * 1000;
+    case 'oz':
+    case 'ounce':
+    case 'ounces':
+      return q * 28.35;
+    case 'lb':
+    case 'lbs':
+    case 'pound':
+    case 'pounds':
+      return q * 453.592;
+    case 'ml':
+    case 'milliliter':
+    case 'milliliters':
+      return q; // 1 ml ≈ 1 g for water-like foods
+    case 'l':
+    case 'liter':
+    case 'liters':
+      return q * 1000;
+  }
+
+  // Volume units — scale by approximate ingredient density
+  const density = densityGramsPerMl(parsed.ingredient);
+  switch (unit) {
+    case 'cup':
+    case 'cups':
+    case 'c':
+      return q * GRAMS_PER_CUP_WATER * density;
+    case 'tbsp':
+    case 'tablespoon':
+    case 'tablespoons':
+      return q * 15 * density;
+    case 'tsp':
+    case 'teaspoon':
+    case 'teaspoons':
+      return q * 5 * density;
+  }
+
+  return null;
+}
+
+/**
  * Normalize a parsed ingredient for USDA search (clean it up).
  */
 export function normalizeForSearch(parsed: ParsedIngredient): string {

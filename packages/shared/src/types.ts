@@ -161,15 +161,15 @@ export interface RecipeDetail {
 }
 
 export interface UserProfile {
-  dietary_restrictions: string[];
+  dietaryRestrictions: string[];
   allergies: string[];
-  disliked_ingredients: string[];
-  preferred_cuisines: string[];
-  daily_calorie_target: number | null;
-  protein_pct: number | null;
-  fat_pct: number | null;
-  carb_pct: number | null;
-  meals_per_day: number;
+  dislikedIngredients: string[];
+  preferredCuisines: string[];
+  dailyCalorieTarget: number | null;
+  proteinPct: number | null;
+  fatPct: number | null;
+  carbPct: number | null;
+  mealsPerDay: number;
 }
 
 export interface ApiResponse<T> {

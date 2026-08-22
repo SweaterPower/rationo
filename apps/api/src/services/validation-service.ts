@@ -1,4 +1,4 @@
-import { parseIngredients, normalizeForSearch } from '../utils/ingredient-parser.js';
+import { parseIngredients, normalizeForSearch, quantityToGrams } from '../utils/ingredient-parser.js';
 import { getEdamamNutrition } from '../utils/edamam.js';
 import { cacheGet, cacheSet, nutritionCacheKey, recipeNutritionCacheKey, NUTRITION_TTL } from '../utils/cache.js';
 
@@ -58,7 +58,7 @@ function buildResult(
     nutrition: {
       calories: { claimed: claimed.calories, actual: Math.round(actual.calories), diff: Math.round(actual.calories - claimed.calories), unit: 'kcal' },
       protein: { claimed: claimed.protein, actual: Math.round(actual.protein), diff: Math.round(actual.protein - claimed.protein), unit: 'g' },
-      fat: { claimed: claimed.fat, actual: Math.round(actual.fat * 10) / 10, diff: Math.round((actual.fat - claimed.fat) * 10) / 10, unit: 'g' },
+      fat: { claimed: claimed.fat, actual: Math.round(actual.fat), diff: Math.round(actual.fat - claimed.fat), unit: 'g' },
       carbs: { claimed: claimed.carbs, actual: Math.round(actual.carbs), diff: Math.round(actual.carbs - claimed.carbs), unit: 'g' },
       fiber: { claimed: null, actual: Math.round(actual.fiber), unit: 'g' },
       sugar: { actual: Math.round(actual.sugar), unit: 'g' },
@@ -114,7 +114,11 @@ export class ValidationService {
 
     for (const parsed of parsedIngredients) {
       const searchQuery = normalizeForSearch(parsed);
-      const ingCacheKey = nutritionCacheKey(`usda:${searchQuery}`);
+      // Cache key must include amount+unit, otherwise "1 cup X" poisons "100 g X"
+      const amountTag = parsed.quantity && parsed.unit
+        ? `${parsed.quantity}_${parsed.unit}`
+        : 'noamount';
+      const ingCacheKey = nutritionCacheKey(`usda:${amountTag}:${searchQuery}`);
       const cached = await cacheGet<typeof nutritionResults[0]>(ingCacheKey);
       if (cached) {
         nutritionResults.push(cached);
@@ -124,19 +128,26 @@ export class ValidationService {
       try {
         const searchRes = await fetch(
           `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${usdaKey}&query=${encodeURIComponent(searchQuery)}&pageSize=1&dataType=Foundation,SR Legacy`,
+          { signal: AbortSignal.timeout(10_000) },
         );
         if (!searchRes.ok) continue;
 
-        const searchData = await searchRes.json();
+        const searchData = (await searchRes.json()) as {
+          foods?: Array<{
+            foodNutrients?: Array<{ nutrientId: number; value?: number }>;
+          }>;
+        };
         const food = searchData.foods?.[0];
         if (!food) continue;
 
         const nutrients = food.foodNutrients ?? [];
         const getNutrient = (id: number) => {
-          const n = nutrients.find((n: any) => n.nutrientId === id);
+          const n = nutrients.find((n) => n.nutrientId === id);
           return n ? n.value ?? 0 : 0;
         };
 
+        // USDA nutrient values are per 100 g. Convert the ingredient to grams,
+        // then scale accordingly.
         const raw = {
           calories: getNutrient(1008),
           protein: getNutrient(1003),
@@ -147,7 +158,12 @@ export class ValidationService {
           sodium: getNutrient(1093),
         };
 
-        const multiplier = parsed.quantity ?? 1;
+        const grams = quantityToGrams(parsed);
+        if (grams == null) {
+          // Cannot convert this unit to a mass — skip rather than guess wildly.
+          continue;
+        }
+        const multiplier = grams / 100;
         const scaled = {
           calories: raw.calories * multiplier,
           protein: raw.protein * multiplier,
