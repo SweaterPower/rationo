@@ -1,19 +1,37 @@
 import { Queue, Worker, type Job } from 'bullmq';
 import type { ConnectionOptions } from 'bullmq';
+import Redis from 'ioredis';
 import { ValidationService, type ValidationRequest, type ValidationResponse } from './validation-service.js';
-import { getRedis } from '../utils/cache.js';
 import { logger } from '../middleware/logger.js';
 
 const VALIDATION_QUEUE = 'recipe-validation';
 
 let validationQueue: Queue | null = null;
 let worker: Worker | null = null;
+let bullmqRedis: Redis | null = null;
+
+/**
+ * BullMQ needs its OWN Redis connection dedicated to the queue (separate from
+ * the shared cache client), and it REQUIRES maxRetriesPerRequest: null so
+ * blocking commands (BRPOPLPUSH / BZMPOP) never surface retry errors.
+ */
+function getBullmqRedis(): Redis {
+  if (!bullmqRedis) {
+    const url = process.env.REDIS_URL ?? 'redis://localhost:6379';
+    bullmqRedis = new Redis(url, {
+      maxRetriesPerRequest: null as unknown as number,
+      lazyConnect: true,
+      // BullMQ manages its own reconnects; keep connection attempts bounded.
+      retryStrategy: (times) => Math.min(times * 200, 2000),
+    });
+  }
+  return bullmqRedis;
+}
 
 function getQueue(): Queue {
   if (!validationQueue) {
-    const redis = getRedis();
+    const redis = getBullmqRedis();
     validationQueue = new Queue(VALIDATION_QUEUE, {
-      // BullMQ bundles its own ioredis copy; our shared client is runtime-compatible.
       connection: redis as unknown as ConnectionOptions,
       defaultJobOptions: {
         attempts: 2,
@@ -29,7 +47,6 @@ function getQueue(): Queue {
 function getWorker(): Worker {
   const validationService = new ValidationService();
   if (!worker) {
-    const redis = getRedis();
     worker = new Worker(
       VALIDATION_QUEUE,
       async (job: Job<ValidationRequest>) => {
@@ -37,7 +54,7 @@ function getWorker(): Worker {
         return result;
       },
       {
-        connection: redis as unknown as ConnectionOptions,
+        connection: getBullmqRedis() as unknown as ConnectionOptions,
         concurrency: 5, // validate up to 5 recipes in parallel
       },
     );
