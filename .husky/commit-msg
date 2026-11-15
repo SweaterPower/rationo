@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+
+# Validate the commit message against the Conventional Commits spec.
+npx --no-install commitlint --edit "$1"

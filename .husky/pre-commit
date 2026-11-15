@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+
+# Format and lint the files that are about to be committed.
+# Only staged files are touched, so the rest of the working tree is left alone.
+npx --no-install lint-staged

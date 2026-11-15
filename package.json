@@ -16,17 +16,32 @@
     "db:push": "cd packages/database && npm run db:push",
     "db:migrate": "cd packages/database && npm run db:migrate",
     "db:studio": "cd packages/database && npm run db:studio",
-    "clean": "turbo clean"
+    "clean": "turbo clean",
+    "prepare": "husky",
+    "commitlint": "commitlint --edit"
+  },
+  "lint-staged": {
+    "*.{ts,tsx}": [
+      "prettier --write",
+      "eslint --fix"
+    ],
+    "*.{js,mjs,cjs,json,css,yml,yaml}": [
+      "prettier --write"
+    ]
   },
   "workspaces": [
     "apps/*",
     "packages/*"
   ],
   "devDependencies": {
+    "@commitlint/cli": "^21.2.4",
+    "@commitlint/config-conventional": "^21.2.4",
     "@eslint/js": "^9.39.5",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.8",
     "globals": "^15.15.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.0",
     "prettier": "^3.9.9",
     "turbo": "^2.5.0",
     "typescript": "^5.8.0",

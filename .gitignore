@@ -3,8 +3,27 @@ dist/
 .next/
 .env
 .env.local
+.env.*.local
 *.log
 .drizzle/
 coverage/
 .turbo/
 *.tsbuildinfo
+
+# Git
+*.orig
+*.rej
+*.merge
+*.patch
+
+# Editors / IDEs
+.idea/
+.vscode/
+.nanocoder/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Husky internals
+.husky/_/
