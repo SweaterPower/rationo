@@ -230,6 +230,21 @@ export class ApiClient {
     return this.request('POST', '/validation/validate-recipe', data);
   }
 
+  async validateBatch(
+    recipes: Array<{
+      recipeId: string;
+      ingredients: string[];
+      servings: number;
+      claimedNutrition: { calories: number; protein: number; fat: number; carbs: number };
+    }>,
+  ) {
+    return this.request('POST', '/validation/validate-batch', { recipes });
+  }
+
+  async getValidationStatus(jobId: string) {
+    return this.request('GET', `/validation/status/${jobId}`);
+  }
+
   // Meal Plans
   async listMealPlans() {
     return this.request('GET', '/meal-plans');

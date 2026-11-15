@@ -1,7 +1,7 @@
 'use client';
 
 import { RecipeCard } from '@/components/recipes/RecipeCard';
-import { useAppStore } from '@/stores/app-store';
+import { useAppStore, toValidatedRecipe } from '@/stores/app-store';
 import { api } from '@/lib/api';
 import type { ParsedRecipe } from '@rationo/shared';
 
@@ -13,9 +13,11 @@ interface RecipeListTabProps {
 }
 
 export function RecipeListTab({ session }: RecipeListTabProps) {
-  const { removeRecipe, addRecipe, rejectRecipeFeedback } = useAppStore();
+  const { removeRecipe, addRecipe, rejectRecipeFeedback, validateAllRecipes, validating } =
+    useAppStore();
   const context = session.context;
   const recipes: ParsedRecipe[] = Object.values(context?.recipes ?? {});
+  const pendingCount = recipes.filter((r) => r.status !== 'validated' && r.status !== 'failed').length;
 
   const handleValidate = async (id: string) => {
     const recipe = recipes.find((r) => r.id === id);
@@ -27,29 +29,14 @@ export function RecipeListTab({ session }: RecipeListTabProps) {
       servings: recipe.servings,
       claimedNutrition: {
         calories: recipe.calories,
-        protein: parseFloat(recipe.protein),
-        fat: parseFloat(recipe.fat),
-        carbs: parseFloat(recipe.carbs),
+        protein: parseFloat(recipe.protein) || 0,
+        fat: parseFloat(recipe.fat) || 0,
+        carbs: parseFloat(recipe.carbs) || 0,
       },
     });
 
     if (res.success && res.data) {
-      const result = res.data as any;
-      addRecipe({
-        ...recipe,
-        nutritionValidated: {
-          calories: result.nutrition?.calories?.actual ?? 0,
-          protein: result.nutrition?.protein?.actual ?? 0,
-          fat: result.nutrition?.fat?.actual ?? 0,
-          carbs: result.nutrition?.carbs?.actual ?? 0,
-          fiber: result.nutrition?.fiber?.actual ?? 0,
-          sugar: result.nutrition?.sugar?.actual ?? 0,
-          sodium: result.nutrition?.sodium?.actual ?? 0,
-          source: result.source ?? 'usda',
-          confidence: result.confidence ?? 'low',
-        },
-        status: result.status === 'success' ? 'validated' as const : 'failed' as const,
-      });
+      addRecipe(toValidatedRecipe(recipe, res.data));
     }
   };
 
@@ -60,11 +47,22 @@ export function RecipeListTab({ session }: RecipeListTabProps) {
 
   return (
     <div className="h-full overflow-y-auto p-6">
-      <div className="mb-4">
-        <h2 className="text-lg font-semibold">Recipes</h2>
-        <p className="text-sm text-[var(--muted-foreground)]">
-          {recipes.length} recipe{recipes.length !== 1 ? 's' : ''} in this session
-        </p>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold">Recipes</h2>
+          <p className="text-sm text-[var(--muted-foreground)]">
+            {recipes.length} recipe{recipes.length !== 1 ? 's' : ''} in this session
+          </p>
+        </div>
+        {pendingCount > 0 && (
+          <button
+            onClick={() => validateAllRecipes()}
+            disabled={validating}
+            className="text-xs px-3 py-1.5 rounded bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] disabled:opacity-50 whitespace-nowrap"
+          >
+            {validating ? 'Validating…' : `Validate All (${pendingCount})`}
+          </button>
+        )}
       </div>
 
       {recipes.length === 0 ? (

@@ -13,6 +13,8 @@ vi.mock('@/lib/api', () => ({
     getSession: mockGetSession,
     sendMessageStream: mockSendMessageStream,
     updateSessionContext: vi.fn().mockResolvedValue({ success: true }),
+    validateBatch: vi.fn().mockResolvedValue({ success: false }),
+    getValidationStatus: vi.fn().mockResolvedValue({ success: true, data: { status: 'unknown' } }),
     rejectRecipeFeedback: vi.fn(),
   },
 }));

@@ -10,6 +10,27 @@ import type {
 } from '@rationo/shared';
 import { api } from '@/lib/api';
 
+/**
+ * Convert a validation API response into a recipe with persisted nutrition.
+ */
+export function toValidatedRecipe(recipe: ParsedRecipe, result: any): ParsedRecipe {
+  return {
+    ...recipe,
+    nutritionValidated: {
+      calories: result?.nutrition?.calories?.actual ?? 0,
+      protein: result?.nutrition?.protein?.actual ?? 0,
+      fat: result?.nutrition?.fat?.actual ?? 0,
+      carbs: result?.nutrition?.carbs?.actual ?? 0,
+      fiber: result?.nutrition?.fiber?.actual ?? 0,
+      sugar: result?.nutrition?.sugar?.actual ?? 0,
+      sodium: result?.nutrition?.sodium?.actual ?? 0,
+      source: result?.source ?? 'usda',
+      confidence: result?.confidence ?? 'low',
+    },
+    status: result?.status === 'success' ? 'validated' : 'failed',
+  };
+}
+
 interface ChatMessage {
   id?: string;
   role: 'user' | 'assistant' | 'system';
@@ -36,6 +57,7 @@ interface AppState {
   hasLlmConfig: boolean;
 
   // Validation
+  validating: boolean;
 
   // Meal Plans
   mealPlans: any[];
@@ -59,6 +81,7 @@ interface AppState {
   updateRecipe: (recipe: ParsedRecipe) => void;
   removeRecipe: (id: string) => void;
   rejectRecipeFeedback: (recipeId: string, reason?: string) => Promise<void>;
+  validateAllRecipes: () => Promise<void>;
   setTentativePlan: (plan: TentativeMealPlan) => void;
   setAppliedPlan: (plan: TentativeMealPlan) => void;
   moveMeal: (sourceSlotKey: string, targetSlotKey: string) => void;
@@ -86,6 +109,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   error: null,
   notice: null,
   hasLlmConfig: false,
+  validating: false,
   mealPlans: [],
   streamingMessage: null,
 
@@ -328,6 +352,84 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().sendMessage(feedbackMsg);
   },
 
+  /**
+   * Validate every not-yet-validated recipe in the active session.
+   * Prefers the async BullMQ batch queue and falls back to sequential
+   * synchronous validation when Redis/queue is unavailable.
+   */
+  validateAllRecipes: async () => {
+    const { activeSessionId, sessions } = get();
+    if (!activeSessionId) return;
+    const session = sessions.find((s) => s.id === activeSessionId);
+    const recipes = session?.context?.recipes ?? {};
+    const pending = Object.values(recipes).filter(
+      (r) => r.status !== 'validated' && r.status !== 'failed',
+    );
+    if (pending.length === 0) return;
+
+    set({ validating: true });
+
+    const buildPayload = (r: ParsedRecipe) => ({
+      recipeId: r.id,
+      ingredients: r.ingredients,
+      servings: r.servings,
+      claimedNutrition: {
+        calories: r.calories,
+        protein: parseFloat(r.protein) || 0,
+        fat: parseFloat(r.fat) || 0,
+        carbs: parseFloat(r.carbs) || 0,
+      },
+    });
+
+    const applyResult = (recipeId: string, result: any) => {
+      const fresh = get().sessions.find((s) => s.id === activeSessionId)?.context?.recipes?.[
+        recipeId
+      ];
+      if (fresh) get().addRecipe(toValidatedRecipe(fresh, result));
+    };
+
+    const resolved = new Set<string>();
+    try {
+      const batchRes = await api.validateBatch(pending.map(buildPayload));
+      const jobIds = (batchRes.data as any)?.jobIds as Record<string, string> | undefined;
+      if (!batchRes.success || !jobIds) throw new Error('batch validation unavailable');
+
+      await Promise.all(
+        Object.entries(jobIds).map(async ([recipeId, jobId]) => {
+          // Poll for up to ~30s per recipe before giving up on this path.
+          for (let attempt = 0; attempt < 30; attempt++) {
+            const statusRes = await api.getValidationStatus(jobId);
+            const status = (statusRes.data as any)?.status;
+            if (status === 'completed' || status === 'failed') {
+              const result = (statusRes.data as any)?.result;
+              if (result) {
+                applyResult(recipeId, result);
+                resolved.add(recipeId);
+              }
+              return;
+            }
+            if (status === 'unknown') return; // job gone — leave for fallback
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+        }),
+      );
+    } catch {
+      // Batch path unavailable — sequential fallback below.
+    }
+
+    const remaining = pending.filter((r) => !resolved.has(r.id));
+    for (const recipe of remaining) {
+      try {
+        const res = await api.validateRecipe(buildPayload(recipe));
+        if (res.success && res.data) applyResult(recipe.id, res.data);
+      } catch {
+        // Individual failures shouldn't abort the batch.
+      }
+    }
+
+    set({ validating: false });
+  },
+
   setTentativePlan: (plan) => {
     const { activeSessionId } = get();
     if (!activeSessionId) return;
@@ -559,6 +661,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { activeSessionId } = get();
     if (!activeSessionId) return undefined;
     set({ loading: true });
+
+    // Validate any remaining recipes before committing (best-effort).
+    try {
+      await get().validateAllRecipes();
+    } catch {
+      // Never block finalization on validation failures.
+    }
 
     // Make sure any pending context edits (validated nutrition, drag-and-drop
     // changes) are on the server before it builds the persisted plan.

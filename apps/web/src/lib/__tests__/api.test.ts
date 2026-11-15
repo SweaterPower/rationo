@@ -170,6 +170,36 @@ describe('ApiClient', () => {
     expect((result.data as any).source).toBe('usda');
   });
 
+  it('enqueues batch validation', async () => {
+    mockResponse({ success: true, data: { batchId: 'b1', jobIds: { recipe_1: 'job-1' } } });
+    const client = await getClient();
+
+    const result = await client.validateBatch([
+      {
+        recipeId: 'recipe_1',
+        ingredients: ['1 cup chicken'],
+        servings: 2,
+        claimedNutrition: { calories: 500, protein: 30, fat: 15, carbs: 30 },
+      },
+    ]);
+    expect(result.success).toBe(true);
+    expect((result.data as any).jobIds.recipe_1).toBe('job-1');
+    const body = JSON.parse(mockFetch.mock.calls[0]![1].body);
+    expect(body.recipes).toHaveLength(1);
+  });
+
+  it('fetches validation job status', async () => {
+    mockResponse({ success: true, data: { status: 'completed', result: { status: 'success' } } });
+    const client = await getClient();
+
+    const result = await client.getValidationStatus('job-1');
+    expect((result.data as any).status).toBe('completed');
+    expect(mockFetch).toHaveBeenCalledWith(
+      expect.stringContaining('/validation/status/job-1'),
+      expect.anything(),
+    );
+  });
+
   it('searches recipes', async () => {
     mockResponse({ success: true, data: [{ id: 1, title: 'Pasta' }] });
     const client = await getClient();
