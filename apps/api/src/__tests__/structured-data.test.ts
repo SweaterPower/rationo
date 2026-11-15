@@ -149,4 +149,81 @@ Ingredients:
     expect(result.recipes[0]!.source_id).toBe('12345');
     expect(result.recipes[0]!.source_url).toBe('https://example.com/recipe');
   });
+
+  it('tolerates single quotes and irregular whitespace', async () => {
+    const { parseStructuredData } = await import('../utils/structured-data');
+    const text = `{{ recipe id='recipe_1'  title='Tolerant Dish' source='themealdb' servings='2'
+      prep_time='5' cook_time='10' calories='210' protein='9g' fat='6g' carbs='28g' tags='quick, easy' }}
+Ingredients:
+- 1 cup rice
+Instructions:
+1. Cook it
+{{ / recipe }}`;
+
+    const result = parseStructuredData(text);
+    expect(result.recipes).toHaveLength(1);
+    expect(result.recipes[0]!.id).toBe('recipe_1');
+    expect(result.recipes[0]!.title).toBe('Tolerant Dish');
+    expect(result.recipes[0]!.tags).toEqual(['quick', 'easy']);
+  });
+
+  it('parses reordered meal attributes and angle-bracket day tags', async () => {
+    const { parseStructuredData } = await import('../utils/structured-data');
+    const text = `<<meal_plan title="Plan" start_date="2026-07-06" end_date="2026-07-06">
+  <day date="2026-07-06">
+    <meal recipe_id="recipe_2" slot="lunch" servings="2" />
+    meal slot="dinner" recipe_id="recipe_3"
+  </day>
+/meal_plan>`;
+
+    const result = parseStructuredData(text);
+    expect(result.mealPlans).toHaveLength(1);
+    const day = result.mealPlans[0]!.days[0]!;
+    expect(day.meals).toHaveLength(2);
+    expect(day.meals[0]).toMatchObject({ slot: 'lunch', recipe_id: 'recipe_2', servings: 2 });
+    expect(day.meals[1]).toMatchObject({ slot: 'dinner', recipe_id: 'recipe_3', servings: 1 });
+  });
+
+  it('salvages an unterminated recipe block', async () => {
+    const { parseStructuredData } = await import('../utils/structured-data');
+    const text = `Sure, here you go:
+
+{{recipe id="recipe_1" title="Truncated" source="llm_generated" servings="2" calories="300"}}
+Ingredients:
+- 1 cup oats
+Instructions:
+1. Mix`;
+
+    const result = parseStructuredData(text);
+    expect(result.recipes).toHaveLength(1);
+    expect(result.recipes[0]!.title).toBe('Truncated');
+  });
+
+  it('parses star bullets and 1) style instructions', async () => {
+    const { parseStructuredData } = await import('../utils/structured-data');
+    const text = `{{recipe id="recipe_1" title="Bullets" source="llm_generated" servings="2" calories="200"}}
+Ingredients:
+* 1 cup flour
+* 2 eggs
+Instructions:
+1) Mix
+2) Bake
+{{/recipe}}`;
+
+    const result = parseStructuredData(text);
+    expect(result.recipes[0]!.ingredients).toEqual(['1 cup flour', '2 eggs']);
+    expect(result.recipes[0]!.instructions).toEqual(['Mix', 'Bake']);
+  });
+
+  it('strips an unterminated recipe block tail', async () => {
+    const { stripStructuredData } = await import('../utils/structured-data');
+    const text = `Intro text.
+
+{{recipe id="recipe_1" title="X"
+Ingredients:
+- 1 cup oats`;
+    const stripped = stripStructuredData(text);
+    expect(stripped).toContain('Intro text');
+    expect(stripped).not.toContain('{{recipe');
+  });
 });
