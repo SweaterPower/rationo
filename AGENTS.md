@@ -34,7 +34,7 @@ See `docs/` for deeper details on specific topics.
 | Queue | BullMQ | ^5.48 | Batch recipe validation jobs |
 | Validation | Zod | ^3.24 | Runtime schema validation |
 | Forms | react-hook-form | ^7.55 | Profile/LLM config forms |
-| DnD | `@dnd-kit/*` | ^6/^10 | Meal plan drag-and-drop |
+| DnD | `@dnd-kit/core` | ^6.3 | Meal plan drag-and-drop (pointer/keyboard, touch) |
 | CSS | Tailwind CSS | ^4.1 | Styling |
 | Logging | pino | ^9.6 | Structured JSON logging |
 | Auth (dev) | `X-User-Id` header | — | Dev auth via middleware |
@@ -132,9 +132,9 @@ Located in `apps/api/src/llm/`:
 
 | Route | File | Purpose |
 |-------|------|---------|
-| `/api/chat/*` | `chat.ts` | Session CRUD, SSE message streaming (POST with streaming response), phase transitions, plan finalization |
+| `/api/chat/*` | `chat.ts` | Session CRUD, context persistence (`PATCH /sessions/:id/context`), SSE message streaming, phase transitions, plan finalization |
 | `/api/profile/*` | `profile.ts` | GET/PATCH user dietary preferences |
-| `/api/llm/*` | `llm-config.ts` | GET/PUT/DELETE LLM config, POST /test for connection testing |
+| `/api/llm/*` | `llm-config.ts` | GET/PUT/DELETE LLM config, GET /status (user + env availability), POST /test for connection testing |
 | `/api/recipes/*` | `recipes.ts` | POST /search (Spoonacular→TheMealDB fallback), GET /:id, POST /extract (URL) |
 | `/api/validation/*` | `validation.ts` | POST /validate-recipe (sync), POST /validate-batch (async via BullMQ), GET /status/:jobId |
 | `/api/meal-plans/*` | `meal-plans.ts` | GET list, GET /:id with recipe data, GET /:id/nutrition |
@@ -213,7 +213,13 @@ Parsed by `apps/api/src/utils/structured-data.ts`. This is critical — if you c
 
 ## Key Patterns & Gotchas
 
-- **Auth (dev mode):** Every API request requires `X-User-Id` header. Default dev user UUID: `00000000-0000-4000-a000-000000000001`. Set in `NODE_ENV=development` or when `AUTH_SECRET` is missing.
+- **Auth (dev mode):** Every API request requires `X-User-Id` header. Default dev user UUID: `00000000-0000-4000-a000-000000000001`. Set in `NODE_ENV=development` or when `AUTH_SECRET` is missing. Unknown dev user ids are auto-provisioned on first request (`provisionUserMiddleware` → `UserService.ensureUser`, non-production only), so no DB seed is required.
+- **LLM config resolution:** User DB config wins; if absent, `LLM_DEFAULT_*` env vars are used (session `llmConfigId` is then `null`). `GET /api/llm/status` reports `{ configured, source: 'user'|'env'|null }`.
+- **Session context persistence:** Client edits (validated nutrition, drag-and-drop) are saved via `PATCH /api/chat/sessions/:id/context`; finalization reads this persisted context.
+- **Validation flow:** `validateAllRecipes` in the web store runs before finalize. It prefers the BullMQ batch endpoint (`POST /api/validation/validate-batch` + `GET /status/:jobId` polling) and falls back to sequential sync validation when Redis is unavailable. Results are persisted to session context.
+- **Rate limiting:** In-process fixed-window limiter (`middleware/rate-limit.ts`), keyed by user id, applied to `/api/chat/*`, `/api/validation/*`, `/api/recipes/*`. 429 with `Retry-After`/`X-RateLimit-*` headers.
+- **Structured-data parser:** Tolerant to quote style, attribute order, whitespace, `-/*/•` bullets, and truncated blocks (salvage + strip). Keep prompt and parser in sync.
+- **Lint/format:** Flat `eslint.config.mjs` at repo root (ESLint 9 + typescript-eslint), Prettier config `.prettierrc.json`. `npm run lint`, `npm run format`, `npm run format:check`.
 - **TTL defaults:** Recipe cache = 7 days, Nutrition cache = 24 hours, General cache = 1 hour
 - **Encryption keys:** `ENCRYPTION_KEY` must be 32 bytes as 64-char hex string. Generate with `openssl rand -hex 32`.
 - **Redis is optional:** All cache/queue operations silently fail if Redis is unavailable.
@@ -254,11 +260,48 @@ npm run build        # turbo build
 npm run test         # turbo test
 npm run lint         # turbo lint
 npm run typecheck    # turbo typecheck
+npm run format       # prettier --write over the whole repo
+npm run format:check # prettier --check over the whole repo
 npm run db:generate  # Drizzle Kit generate (migration SQL)
 npm run db:push      # Drizzle Kit push (schema to DB)
 npm run db:migrate   # Drizzle Kit migrate (apply migrations)
 npm run db:studio    # Drizzle Kit studio (DB browser UI)
 ```
+
+---
+
+## Contribution Rules (enforced automatically)
+
+| Guard | Where | What it does |
+|-------|-------|--------------|
+| Prettier | `pre-commit` hook (lint-staged) | Formats the staged files only |
+| ESLint | `pre-commit` hook (lint-staged) | `eslint --fix` on the staged files |
+| Commitlint | `commit-msg` hook | Requires a Conventional Commits message |
+
+- Commit message format: `type(scope): subject`, where `type` is one of
+  `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`,
+  `chore`, `revert`. The scope is optional.
+- The hooks are installed by `npm install` (the `prepare` script runs `husky`).
+  If the hooks do not fire, run `npx husky` once.
+- CI runs three jobs on every push and pull request: `quality` (lint +
+  format check + typecheck), `test` (with Postgres and Redis services) and
+  `build`. A green local `npm run lint && npm run format:check &&
+  npm run typecheck && npm run test && npm run build` is the same bar.
+
+### Environment variables and Turbo
+
+Turbo filters the environment it hands to each task. `DATABASE_URL`,
+`REDIS_URL`, `ENCRYPTION_KEY`, `AUTH_SECRET`, `NODE_ENV` and `LOG_LEVEL` are
+declared in `globalEnv` in `turbo.json` (they are forwarded *and* become part
+of the cache key); the optional third-party API keys are declared in
+`globalPassThroughEnv`. If you add a new environment variable that a task
+reads, add it there — otherwise it will be missing at runtime even though it
+is present in the shell.
+
+The Postgres integration test (`apps/api/src/__tests__/finalize-integration.test.ts`)
+skips itself when `DATABASE_URL` is not set, so it silently never runs
+unless that variable reaches the test task.
+
 
 ---
 
