@@ -18,6 +18,7 @@ export function ChatTab({ session }: ChatTabProps) {
   const [input, setInput] = useState('');
   const { sendMessage, startPlanning, applyPlan, loading, streamingMessage } = useAppStore();
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   // Auto-scroll on new messages
   useEffect(() => {
@@ -87,7 +88,9 @@ export function ChatTab({ session }: ChatTabProps) {
               recipes={session.context.recipes ?? {}}
               onApply={() => applyPlan()}
               onModify={() => {
-                /* TODO: trigger chat input to modify the plan */
+                // Pre-fill the chat input so the user can describe the change.
+                setInput('Please modify the plan: ');
+                inputRef.current?.focus();
               }}
               loading={loading}
             />
@@ -114,6 +117,7 @@ export function ChatTab({ session }: ChatTabProps) {
       <form onSubmit={handleSubmit} className="p-4 border-t border-[var(--border)]">
         <div className="flex gap-2">
           <input
+            ref={inputRef}
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
