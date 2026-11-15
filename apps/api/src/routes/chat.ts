@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
-import { ChatSessionService, MealPlanService, UserProfileService } from '../services/index.js';
+import { ChatSessionService, MealPlanService, UserProfileService, FinalizePlanError } from '../services/index.js';
 import { LlmProviderService } from '../llm/provider.js';
 import { buildSystemPrompt } from '../llm/system-prompt.js';
 import { llmTools } from '../llm/tools.js';
@@ -144,7 +144,7 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
 
   // Get user profile for system prompt
   const profile = await profileService.getProfile(userId);
-  let context = (session.context ?? {}) as SessionContext;
+  const context = (session.context ?? {}) as SessionContext;
 
   // Build the system prompt with profile + phase instructions
   const systemPrompt = buildSystemPrompt({
@@ -463,7 +463,15 @@ router.post('/sessions/:id/finalize', async (c) => {
 
   const sessionRecipes: Record<string, ParsedRecipe> = context.recipes ?? {};
 
-  const result = await mealPlanService.finalizePlan(userId, sessionId, plan, sessionRecipes);
+  let result;
+  try {
+    result = await mealPlanService.finalizePlan(userId, sessionId, plan, sessionRecipes);
+  } catch (err) {
+    if (err instanceof FinalizePlanError) {
+      throw new HTTPException(400, { message: err.message });
+    }
+    throw err;
+  }
 
   return c.json({ success: true, data: result });
 });

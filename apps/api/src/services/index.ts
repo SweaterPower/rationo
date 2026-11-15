@@ -4,6 +4,17 @@ import { eq, desc } from 'drizzle-orm';
 import type { UserProfile, ParsedRecipe } from '@rationo/shared';
 import { logger } from '../middleware/logger.js';
 
+/**
+ * Thrown when a meal plan cannot be finalized because none of its meals
+ * reference a recipe that exists in the session context.
+ */
+export class FinalizePlanError extends Error {
+  constructor(message: string, public readonly skipped: string[] = []) {
+    super(message);
+    this.name = 'FinalizePlanError';
+  }
+}
+
 export class UserService {
   /**
    * Ensure a user row exists for the given id. Dev mode trusts the X-User-Id
@@ -284,7 +295,7 @@ export class MealPlanService {
         .from(mealPlans)
         .where(eq(mealPlans.chatSessionId, sessionId));
       if (existingPlan) {
-        return { mealPlan: existingPlan, items: [], duplicate: true };
+        return { mealPlan: existingPlan, items: [], duplicate: true, skipped: [] as string[] };
       }
 
       // Build a mapping from session recipe IDs (e.g. "recipe_1") to DB UUIDs
@@ -341,11 +352,13 @@ export class MealPlanService {
       }
 
       // Build meal plan items with mapped recipe IDs
+      const skipped: string[] = [];
       const mealPlanItemsData = (plan.days ?? []).flatMap((day) =>
         day.meals.map((meal) => {
           const dbRecipeId = recipeIdMap[meal.recipe_id];
           if (!dbRecipeId) {
             logger.warn({ sessionRecipeId: meal.recipe_id }, 'Recipe not found in context during finalization — skipping');
+            skipped.push(meal.recipe_id);
             return null;
           }
           return {
@@ -357,6 +370,15 @@ export class MealPlanService {
           };
         }).flat()
       ).filter(Boolean) as Array<{ recipeId: string; sessionRecipeId: string; date: string; mealSlot: string; servingsPlanned: number }>;
+
+      // Refuse to create an empty plan when the LLM referenced unknown recipes.
+      const plannedMealCount = (plan.days ?? []).reduce((n, d) => n + (d.meals?.length ?? 0), 0);
+      if (plannedMealCount > 0 && mealPlanItemsData.length === 0) {
+        throw new FinalizePlanError(
+          `Could not finalize: none of the ${plannedMealCount} planned meals reference a known recipe. Ask the assistant to rebuild the plan.`,
+          skipped,
+        );
+      }
 
       // Aggregate nutrition: per-day and total, scaled by servings planned.
       const dayTotals: Record<string, { calories: number; protein: number; fat: number; carbs: number }> = {};
@@ -425,7 +447,7 @@ export class MealPlanService {
         .set({ status: 'completed', updatedAt: new Date() })
         .where(eq(chatSessions.id, sessionId));
 
-      return { mealPlan, items: [] };
+      return { mealPlan, items: [], skipped };
     });
   }
 }

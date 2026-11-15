@@ -30,6 +30,7 @@ interface AppState {
   activeSessionId: string | null;
   loading: boolean;
   error: string | null;
+  notice: string | null;
 
   // LLM Config
   hasLlmConfig: boolean;
@@ -67,6 +68,7 @@ interface AppState {
   applyPlan: () => Promise<void>;
   finalizePlan: () => Promise<string | null | undefined>;
   setError: (err: string | null) => void;
+  setNotice: (msg: string | null) => void;
 
   // Context persistence
   persistContext: (sessionId: string, context: SessionContext) => Promise<void>;
@@ -82,6 +84,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeSessionId: null,
   loading: false,
   error: null,
+  notice: null,
   hasLlmConfig: false,
   mealPlans: [],
   streamingMessage: null,
@@ -94,6 +97,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setError: (err) => set({ error: err }),
 
+  setNotice: (msg) => set({ notice: msg }),
 
   persistContext: (sessionId, context) => {
     persistChain = persistChain
@@ -563,11 +567,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const res = await api.finalizePlan(activeSessionId);
     if (res.success && res.data) {
       const planId = (res.data as any)?.mealPlan?.id ?? (res.data as any)?.data?.id;
+      const skipped: string[] = (res.data as any)?.skipped ?? [];
       set((state) => ({
         sessions: state.sessions.map((s) =>
           s.id === activeSessionId ? { ...s, status: 'completed' } : s,
         ),
         loading: false,
+        notice:
+          skipped.length > 0
+            ? `${skipped.length} meal(s) referenced recipes that no longer exist and were skipped.`
+            : null,
       }));
       return planId ?? '';
     } else {
