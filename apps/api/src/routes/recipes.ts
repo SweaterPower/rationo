@@ -7,6 +7,27 @@ import { cacheGet, cacheSet, recipeSearchCacheKey, RECIPE_TTL } from '../utils/c
 
 const router = new Hono<{ Variables: { userId: string } }>();
 
+/**
+ * Search TheMealDB (free, no API key required). Used as the primary source when
+ * Spoonacular is not configured and as the fallback when Spoonacular fails.
+ */
+async function searchTheMealDB(query: string, maxResults?: number): Promise<any[]> {
+  const res = await fetch(
+    `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`,
+    { signal: AbortSignal.timeout(15_000) },
+  );
+  const data = (await res.json()) as { meals?: any[] };
+  return (data.meals ?? []).slice(0, maxResults ?? 5).map((meal: any) => ({
+    id: `themealdb-${meal.idMeal}`,
+    source: 'themealdb' as const,
+    title: meal.strMeal,
+    image_url: meal.strMealThumb,
+    cuisine: meal.strArea ? [meal.strArea] : [],
+    source_id: meal.idMeal,
+    source_url: meal.strSource,
+  }));
+}
+
 // POST /api/recipes/search
 router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
   const { query, cuisine, diet, intolerances, maxCalories, maxResults } = c.req.valid('json');
@@ -16,14 +37,17 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
   const cached = await cacheGet<any[]>(cacheKey);
   if (cached) return c.json({ success: true, data: cached });
 
-  // Check if Spoonacular API key is configured
+  // Without Spoonacular, fall back to TheMealDB rather than returning nothing.
   const spoonacularKey = process.env.SPOONACULAR_API_KEY;
   if (!spoonacularKey) {
-    return c.json({
-      success: true,
-      data: [],
-      warning: 'Spoonacular API key not configured. No recipe search available.',
-    });
+    try {
+      const meals = await searchTheMealDB(query, maxResults);
+      await cacheSet(cacheKey, meals, RECIPE_TTL);
+      return c.json({ success: true, data: meals });
+    } catch (err: any) {
+      logger.error({ err, message: err.message }, 'TheMealDB search failed');
+      return c.json({ success: true, data: [] });
+    }
   }
 
   try {
@@ -55,20 +79,7 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
 
     // Fallback: try TheMealDB
     try {
-      const res = await fetch(
-        `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`,
-        { signal: AbortSignal.timeout(15_000) },
-      );
-      const data = (await res.json()) as { meals?: any[] };
-      const meals = (data.meals ?? []).map((meal: any) => ({
-        id: `themealdb-${meal.idMeal}`,
-        source: 'themealdb' as const,
-        title: meal.strMeal,
-        image_url: meal.strMealThumb,
-        cuisine: meal.strArea ? [meal.strArea] : [],
-        source_id: meal.idMeal,
-        source_url: meal.strSource,
-      }));
+      const meals = await searchTheMealDB(query, maxResults);
       await cacheSet(cacheKey, meals, RECIPE_TTL);
       return c.json({ success: true, data: meals });
     } catch (fallbackErr: any) {

@@ -254,8 +254,22 @@ describe('Recipe Routes', () => {
     vi.unstubAllGlobals();
   });
 
-  it('POST /api/recipes/search returns warning when Spoonacular is not configured', async () => {
+  it('POST /api/recipes/search falls back to TheMealDB when Spoonacular is not configured', async () => {
     delete process.env.SPOONACULAR_API_KEY;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({
+        meals: [
+          {
+            idMeal: '52772',
+            strMeal: 'Teriyaki Chicken',
+            strMealThumb: 'img.jpg',
+            strArea: 'Japanese',
+            strSource: 'https://example.com',
+          },
+        ],
+      }),
+    }));
     const { default: recipeRoutes } = await import('../routes/recipes');
     const app = new Hono();
     app.route('/api/recipes', recipeRoutes);
@@ -266,12 +280,12 @@ describe('Recipe Routes', () => {
         'X-User-Id': 'user-1',
       },
       // Distinct query so a real Redis cache entry can't satisfy this branch
-      body: JSON.stringify({ query: 'zzz-no-key-configured', maxResults: 5 }),
+      body: JSON.stringify({ query: 'zzz-themealdb-fallback', maxResults: 5 }),
     });
     const body = (await res.json()) as any;
     expect(body.success).toBe(true);
-    expect(body.data).toEqual([]);
-    expect(body.warning).toContain('Spoonacular');
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0]).toMatchObject({ source: 'themealdb', title: 'Teriyaki Chicken' });
   });
 
   it('POST /api/recipes/search calls Spoonacular and returns results', async () => {
