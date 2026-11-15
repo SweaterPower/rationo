@@ -25,7 +25,7 @@
       "prettier --write",
       "eslint --fix"
     ],
-    "*.{js,mjs,cjs,json,css,yml,yaml}": [
+    "*.{js,mjs,cjs,json,css,yml,yaml,md}": [
       "prettier --write"
     ]
   },
