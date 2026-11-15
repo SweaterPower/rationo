@@ -1,6 +1,27 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalDependencies": ["**/.env.*local"],
+  "globalDependencies": ["**/.env*"],
+  "globalEnv": [
+    "DATABASE_URL",
+    "TEST_DATABASE_URL",
+    "REDIS_URL",
+    "ENCRYPTION_KEY",
+    "AUTH_SECRET",
+    "NODE_ENV",
+    "LOG_LEVEL",
+    "PORT"
+  ],
+  "globalPassThroughEnv": [
+    "SPOONACULAR_API_KEY",
+    "THEMEALDB_API_KEY",
+    "USDA_FDC_API_KEY",
+    "EDAMAM_APP_ID",
+    "EDAMAM_APP_KEY",
+    "LLM_DEFAULT_BASE_URL",
+    "LLM_DEFAULT_API_KEY",
+    "LLM_DEFAULT_MODEL",
+    "NEXT_PUBLIC_API_URL"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
