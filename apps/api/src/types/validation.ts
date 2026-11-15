@@ -99,6 +99,17 @@ export const updateSessionSchema = z.object({
   }).optional(),
 });
 
+// Session context update schema (for PATCH /sessions/:id/context).
+// Fields are merged into the existing context, so the client can send only
+// what changed (e.g. just the recipes map after a nutrition validation).
+export const updateContextSchema = z.object({
+  phase: z.enum(['suggesting_recipes', 'planning']).optional(),
+  recipeCounter: z.number().int().min(0).optional(),
+  recipes: z.record(z.string(), z.any()).optional(),
+  tentativePlan: z.any().nullable().optional(),
+  appliedPlan: z.any().nullable().optional(),
+});
+
 // Meal plan schemas
 export const createMealPlanSchema = z.object({
   title: z.string().optional(),

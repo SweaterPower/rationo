@@ -34,6 +34,8 @@ interface AppState {
   // LLM Config
   hasLlmConfig: boolean;
 
+  // Validation
+
   // Meal Plans
   mealPlans: any[];
 
@@ -65,7 +67,15 @@ interface AppState {
   applyPlan: () => Promise<void>;
   finalizePlan: () => Promise<string | null | undefined>;
   setError: (err: string | null) => void;
+
+  // Context persistence
+  persistContext: (sessionId: string, context: SessionContext) => Promise<void>;
+  persistActiveContext: () => Promise<void>;
+  flushContextPersistence: () => Promise<void>;
 }
+
+// Serializes context PATCH requests so concurrent mutations can't race.
+let persistChain: Promise<void> = Promise.resolve();
 
 export const useAppStore = create<AppState>((set, get) => ({
   sessions: [],
@@ -83,6 +93,37 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSessions: (sessions) => set({ sessions }),
 
   setError: (err) => set({ error: err }),
+
+
+  persistContext: (sessionId, context) => {
+    persistChain = persistChain
+      .catch(() => {
+        /* keep the chain alive after a failed request */
+      })
+      .then(async () => {
+        const res = await api.updateSessionContext(sessionId, {
+          phase: context.phase,
+          recipeCounter: context.recipeCounter,
+          recipes: context.recipes as Record<string, unknown>,
+          tentativePlan: context.tentativePlan,
+          appliedPlan: context.appliedPlan,
+        });
+        if (!res.success) {
+          set({ error: res.error ?? 'Failed to save session changes' });
+        }
+      });
+    return persistChain;
+  },
+
+  persistActiveContext: () => {
+    const { activeSessionId, sessions } = get();
+    if (!activeSessionId) return Promise.resolve();
+    const session = sessions.find((s) => s.id === activeSessionId);
+    if (!session) return Promise.resolve();
+    return get().persistContext(activeSessionId, session.context);
+  },
+
+  flushContextPersistence: () => persistChain,
 
   setStreamingMessage: (msg) => set({ streamingMessage: msg }),
 
@@ -219,6 +260,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }),
     }));
+    void get().persistActiveContext();
   },
 
   updateRecipe: (recipe) => {
@@ -234,6 +276,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return { ...s, context: ctx };
       }),
     }));
+    void get().persistActiveContext();
   },
 
   removeRecipe: (id) => {
@@ -254,6 +297,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }),
     }));
+    void get().persistActiveContext();
   },
 
   /**
@@ -290,6 +334,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : s,
       ),
     }));
+    void get().persistActiveContext();
   },
 
   setAppliedPlan: (plan) => {
@@ -302,6 +347,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : s,
       ),
     }));
+    void get().persistActiveContext();
   },
 
   /**
@@ -405,6 +451,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }),
     }));
+    void get().persistActiveContext();
   },
 
   removeMealFromSlot: (date, slot) => {
@@ -430,6 +477,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }),
     }));
+    void get().persistActiveContext();
   },
 
   duplicateMeal: (date, slot) => {
@@ -463,6 +511,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }),
     }));
+    void get().persistActiveContext();
   },
 
   startPlanning: async () => {
@@ -506,6 +555,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { activeSessionId } = get();
     if (!activeSessionId) return undefined;
     set({ loading: true });
+
+    // Make sure any pending context edits (validated nutrition, drag-and-drop
+    // changes) are on the server before it builds the persisted plan.
+    await get().flushContextPersistence();
+
     const res = await api.finalizePlan(activeSessionId);
     if (res.success && res.data) {
       const planId = (res.data as any)?.mealPlan?.id ?? (res.data as any)?.data?.id;
@@ -517,7 +571,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }));
       return planId ?? '';
     } else {
-      set({ loading: false, error: res.error });
+      set({ loading: false, error: res.error ?? 'Failed to finalize plan' });
       return null;
     }
   },

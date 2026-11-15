@@ -12,6 +12,7 @@ vi.mock('@/lib/api', () => ({
     listSessions: mockListSessions,
     getSession: mockGetSession,
     sendMessageStream: mockSendMessageStream,
+    updateSessionContext: vi.fn().mockResolvedValue({ success: true }),
     rejectRecipeFeedback: vi.fn(),
   },
 }));

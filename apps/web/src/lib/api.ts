@@ -81,6 +81,19 @@ export class ApiClient {
     return this.request('GET', `/chat/sessions/${id}`);
   }
 
+  async updateSessionContext(
+    sessionId: string,
+    context: {
+      phase?: string;
+      recipeCounter?: number;
+      recipes?: Record<string, unknown>;
+      tentativePlan?: unknown;
+      appliedPlan?: unknown;
+    },
+  ) {
+    return this.request('PATCH', `/chat/sessions/${sessionId}/context`, context);
+  }
+
   async sendMessage(sessionId: string, content: string) {
     return this.request('POST', `/chat/sessions/${sessionId}/messages`, { content });
   }

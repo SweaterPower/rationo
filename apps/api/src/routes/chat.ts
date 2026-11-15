@@ -5,7 +5,7 @@ import { LlmProviderService } from '../llm/provider.js';
 import { buildSystemPrompt } from '../llm/system-prompt.js';
 import { llmTools } from '../llm/tools.js';
 import { parseStructuredData, stripStructuredData } from '../utils/structured-data.js';
-import { createSessionSchema, sendMessageSchema, updateSessionSchema } from '../types/validation.js';
+import { createSessionSchema, sendMessageSchema, updateSessionSchema, updateContextSchema } from '../types/validation.js';
 import { HTTPException } from 'hono/http-exception';
 import { logger } from '../middleware/logger.js';
 import type { SessionContext, ParsedRecipe } from '@rationo/shared';
@@ -91,6 +91,30 @@ router.patch('/sessions/:id', zValidator('json', updateSessionSchema), async (c)
 
   const updated = await sessionService.updateSession(sessionId, data);
   return c.json({ success: true, data: updated });
+});
+
+// PATCH /api/chat/sessions/:id/context
+// Persist client-side context edits (validated nutrition, manual drag-and-drop
+// changes, tentative/applied plan) so finalization uses the user's real plan.
+router.patch('/sessions/:id/context', zValidator('json', updateContextSchema), async (c) => {
+  const userId = c.get('userId') as string;
+  const sessionId = c.req.param('id');
+  const data = c.req.valid('json');
+
+  const session = await sessionService.getSession(sessionId);
+  if (!session) throw new HTTPException(404, { message: 'Session not found' });
+  if (session.userId !== userId) throw new HTTPException(403, { message: 'Forbidden' });
+
+  const context = { ...((session.context ?? {}) as Record<string, unknown>) };
+  if (data.phase !== undefined) context.phase = data.phase;
+  if (data.recipeCounter !== undefined) context.recipeCounter = data.recipeCounter;
+  if (data.recipes !== undefined) context.recipes = data.recipes;
+  if (data.tentativePlan !== undefined) context.tentativePlan = data.tentativePlan;
+  if (data.appliedPlan !== undefined) context.appliedPlan = data.appliedPlan;
+
+  const updated = await sessionService.updateSession(sessionId, { context });
+  if (!updated) throw new HTTPException(404, { message: 'Session not found' });
+  return c.json({ success: true, data: { id: updated.id, context: updated.context } });
 });
 
 // POST /api/chat/sessions/:id/messages — SSE streaming endpoint
@@ -438,6 +462,7 @@ router.post('/sessions/:id/finalize', async (c) => {
   }
 
   const sessionRecipes: Record<string, ParsedRecipe> = context.recipes ?? {};
+
   const result = await mealPlanService.finalizePlan(userId, sessionId, plan, sessionRecipes);
 
   return c.json({ success: true, data: result });
