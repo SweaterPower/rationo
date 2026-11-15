@@ -8,14 +8,13 @@ function escapePrompt(input: string): string {
   return input
     .replace(/[\n\r]+/g, ' ')   // Remove newlines
     .replace(/\|/g, '\\|')       // Escape pipe characters
-    .replace(/(\{\{|\{\/|<|>|>>)/g, (m) => ({
-      '{{': '[[',
-      '}}': ']]',
-      '<<': '[',
-      '>>': ']',
-      '<': '\u003C',
-      '>': '\u003E',
-    }[m] ?? m))
+    // Neutralize structured-data markers the LLM could be tricked into emitting
+    // from user-controlled profile fields. Order matters: replace angle brackets
+    // first so any '<<'/'>>' can never survive.
+    .replace(/</g, '\\u003C')
+    .replace(/>/g, '\\u003E')
+    .replace(/\{\{/g, '[[')
+    .replace(/\}\}/g, ']]')
     .trim();
 }
 
