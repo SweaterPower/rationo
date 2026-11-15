@@ -194,7 +194,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const res = await api.listSessions();
     if (res.success && res.data) {
       const sessions = (res.data as any[]).map((s) => {
-        const ctx = s.context ?? { phase: 'suggesting_recipes' as const, recipeCounter: 0, recipes: {}, tentativePlan: null, appliedPlan: null };
+        const ctx = s.context ?? {
+          phase: 'suggesting_recipes' as const,
+          recipeCounter: 0,
+          recipes: {},
+          tentativePlan: null,
+          appliedPlan: null,
+        };
         const recipeCount = ctx.recipes ? Object.keys(ctx.recipes).length : 0;
         return {
           id: s.id,
@@ -435,9 +441,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!activeSessionId) return;
     set((state) => ({
       sessions: state.sessions.map((s) =>
-        s.id === activeSessionId
-          ? { ...s, context: { ...s.context, tentativePlan: plan } }
-          : s,
+        s.id === activeSessionId ? { ...s, context: { ...s.context, tentativePlan: plan } } : s,
       ),
     }));
     void get().persistActiveContext();
@@ -449,7 +453,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       sessions: state.sessions.map((s) =>
         s.id === activeSessionId
-          ? { ...s, context: { ...s.context, appliedPlan: plan }, tabState: { ...s.tabState, mealPlanEnabled: true } }
+          ? {
+              ...s,
+              context: { ...s.context, appliedPlan: plan },
+              tabState: { ...s.tabState, mealPlanEnabled: true },
+            }
           : s,
       ),
     }));
@@ -499,7 +507,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
           // Add meal to target slot (replace if occupied)
           const existingIdx = targetDay.meals.findIndex((m) => m.slot === targetSlot);
-          const newMeal: MealSlotEntry = { date: targetDate, slot: targetSlot as MealSlot, recipe_id: recipeId, servings: 1 };
+          const newMeal: MealSlotEntry = {
+            date: targetDate,
+            slot: targetSlot as MealSlot,
+            recipe_id: recipeId,
+            servings: 1,
+          };
 
           if (existingIdx >= 0) {
             targetDay.meals[existingIdx] = newMeal;
@@ -518,14 +531,19 @@ export const useAppStore = create<AppState>((set, get) => ({
           const targetDay = newPlan.days.find((d) => d.date === targetDate);
           if (!sourceDay || !targetDay) return s;
 
-          const sourceMealIdx = sourceDay.meals.findIndex((m) => m.slot === sourceSlot && m.date === sourceDate);
+          const sourceMealIdx = sourceDay.meals.findIndex(
+            (m) => m.slot === sourceSlot && m.date === sourceDate,
+          );
           if (sourceMealIdx < 0) return s;
 
           const sourceMeal = { ...sourceDay.meals[sourceMealIdx] } as MealSlotEntry;
 
           // Swap: what's in the target slot moves to the source slot
-          const targetMealIdx = targetDay.meals.findIndex((m) => m.slot === targetSlot && m.date === targetDate);
-          const targetMeal = targetMealIdx >= 0 ? { ...targetDay.meals[targetMealIdx] } as MealSlotEntry : null;
+          const targetMealIdx = targetDay.meals.findIndex(
+            (m) => m.slot === targetSlot && m.date === targetDate,
+          );
+          const targetMeal =
+            targetMealIdx >= 0 ? ({ ...targetDay.meals[targetMealIdx] } as MealSlotEntry) : null;
 
           if (sourceDate === targetDate && sourceSlot === targetSlot) return s;
 

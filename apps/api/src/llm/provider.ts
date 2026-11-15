@@ -68,11 +68,14 @@ export class LlmProviderService {
    * Create a streaming chat completion using the user's LLM.
    * Returns the streamText result for the caller to iterate.
    */
-  createStreamResult(config: LlmConfigWithKey, options: {
-    messages: Array<{ role: string; content: string }>;
-    tools?: Record<string, any>;
-    abortSignal?: AbortSignal;
-  }) {
+  createStreamResult(
+    config: LlmConfigWithKey,
+    options: {
+      messages: Array<{ role: string; content: string }>;
+      tools?: Record<string, any>;
+      abortSignal?: AbortSignal;
+    },
+  ) {
     const provider = this.createProvider(config);
     const model = provider(config.model_name);
 

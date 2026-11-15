@@ -17,7 +17,9 @@ export function RecipeListTab({ session }: RecipeListTabProps) {
     useAppStore();
   const context = session.context;
   const recipes: ParsedRecipe[] = Object.values(context?.recipes ?? {});
-  const pendingCount = recipes.filter((r) => r.status !== 'validated' && r.status !== 'failed').length;
+  const pendingCount = recipes.filter(
+    (r) => r.status !== 'validated' && r.status !== 'failed',
+  ).length;
 
   const handleValidate = async (id: string) => {
     const recipe = recipes.find((r) => r.id === id);

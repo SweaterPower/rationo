@@ -5,17 +5,19 @@ import type { UserProfile } from '@rationo/shared';
  * Removes characters that could be used for prompt injection.
  */
 function escapePrompt(input: string): string {
-  return input
-    .replace(/[\n\r]+/g, ' ')   // Remove newlines
-    .replace(/\|/g, '\\|')       // Escape pipe characters
-    // Neutralize structured-data markers the LLM could be tricked into emitting
-    // from user-controlled profile fields. Order matters: replace angle brackets
-    // first so any '<<'/'>>' can never survive.
-    .replace(/</g, '\\u003C')
-    .replace(/>/g, '\\u003E')
-    .replace(/\{\{/g, '[[')
-    .replace(/\}\}/g, ']]')
-    .trim();
+  return (
+    input
+      .replace(/[\n\r]+/g, ' ') // Remove newlines
+      .replace(/\|/g, '\\|') // Escape pipe characters
+      // Neutralize structured-data markers the LLM could be tricked into emitting
+      // from user-controlled profile fields. Order matters: replace angle brackets
+      // first so any '<<'/'>>' can never survive.
+      .replace(/</g, '\\u003C')
+      .replace(/>/g, '\\u003E')
+      .replace(/\{\{/g, '[[')
+      .replace(/\}\}/g, ']]')
+      .trim()
+  );
 }
 
 export interface SystemPromptOptions {
@@ -65,16 +67,22 @@ RULES:
     profileSections.push('## User Profile');
 
     if (profile.dietaryRestrictions?.length) {
-      profileSections.push(`- Dietary restrictions: ${escapePrompt(profile.dietaryRestrictions.join(', '))}`);
+      profileSections.push(
+        `- Dietary restrictions: ${escapePrompt(profile.dietaryRestrictions.join(', '))}`,
+      );
     }
     if (profile.allergies?.length) {
       profileSections.push(`- Allergies: ${escapePrompt(profile.allergies.join(', '))}`);
     }
     if (profile.dislikedIngredients?.length) {
-      profileSections.push(`- Disliked ingredients: ${escapePrompt(profile.dislikedIngredients.join(', '))}`);
+      profileSections.push(
+        `- Disliked ingredients: ${escapePrompt(profile.dislikedIngredients.join(', '))}`,
+      );
     }
     if (profile.preferredCuisines?.length) {
-      profileSections.push(`- Preferred cuisines: ${escapePrompt(profile.preferredCuisines.join(', '))}`);
+      profileSections.push(
+        `- Preferred cuisines: ${escapePrompt(profile.preferredCuisines.join(', '))}`,
+      );
     }
     if (profile.dailyCalorieTarget) {
       profileSections.push(`- Daily calorie target: ${profile.dailyCalorieTarget} kcal`);
@@ -83,7 +91,9 @@ RULES:
       profileSections.push(`- Meals per day: ${profile.mealsPerDay}`);
     }
     if (profile.proteinPct != null && profile.fatPct != null && profile.carbPct != null) {
-      profileSections.push(`- Macro targets: ${profile.proteinPct}% protein / ${profile.fatPct}% fat / ${profile.carbPct}% carbs`);
+      profileSections.push(
+        `- Macro targets: ${profile.proteinPct}% protein / ${profile.fatPct}% fat / ${profile.carbPct}% carbs`,
+      );
     }
 
     sections.push(profileSections.join('\n'));
@@ -126,10 +136,15 @@ Guidelines for recipes:
 - Collect several recipes before moving on`);
 
     if (recipes && recipes.length > 0) {
-      const recipeList = recipes.map(r =>
-        `- ${r.id}: "${escapePrompt(r.title)}" (${r.calories} kcal, ${escapePrompt(r.protein)} protein, ${escapePrompt(r.tags?.join(', ') ?? 'no tags')})`
-      ).join('\n');
-      sections.push(`## Currently Collected Recipes\n${recipeList}\n\nThe user has these recipes saved. You can reference them by their ID when discussing the meal plan.`);
+      const recipeList = recipes
+        .map(
+          (r) =>
+            `- ${r.id}: "${escapePrompt(r.title)}" (${r.calories} kcal, ${escapePrompt(r.protein)} protein, ${escapePrompt(r.tags?.join(', ') ?? 'no tags')})`,
+        )
+        .join('\n');
+      sections.push(
+        `## Currently Collected Recipes\n${recipeList}\n\nThe user has these recipes saved. You can reference them by their ID when discussing the meal plan.`,
+      );
     }
   } else if (phase === 'planning') {
     sections.push(`## Current Phase: Meal Planning
@@ -161,9 +176,12 @@ Guidelines:
 - If the user asks for changes, output a NEW meal_plan block to replace the previous one entirely`);
 
     if (recipes && recipes.length > 0) {
-      const recipeList = recipes.map(r =>
-        `- ${r.id}: "${escapePrompt(r.title)}" (${r.calories} kcal, ${escapePrompt(r.protein)} protein)`
-      ).join('\n');
+      const recipeList = recipes
+        .map(
+          (r) =>
+            `- ${r.id}: "${escapePrompt(r.title)}" (${r.calories} kcal, ${escapePrompt(r.protein)} protein)`,
+        )
+        .join('\n');
       sections.push(`## Available Recipes for Planning\n${recipeList}`);
     }
   }

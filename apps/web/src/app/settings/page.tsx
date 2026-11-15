@@ -34,7 +34,11 @@ export default function SettingsPage() {
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
-    const res = await api.testLlmConnection({ base_url: baseUrl, api_key: apiKey, model_name: modelName });
+    const res = await api.testLlmConnection({
+      base_url: baseUrl,
+      api_key: apiKey,
+      model_name: modelName,
+    });
     setTesting(false);
     if (res.success && res.data) {
       const data = res.data as any;
@@ -85,50 +89,89 @@ export default function SettingsPage() {
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium mb-1">Base URL</label>
-            <input type="url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)}
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm" />
+            <input
+              type="url"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm"
+            />
           </div>
           <div>
             <label className="block text-sm font-medium mb-1">API Key</label>
-            <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
+            <input
+              type="password"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
               placeholder={hasConfig ? 'Leave blank to keep existing' : 'sk-...'}
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm" />
+              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm"
+            />
           </div>
           <div>
             <label className="block text-sm font-medium mb-1">Model Name</label>
-            <input type="text" value={modelName} onChange={(e) => setModelName(e.target.value)}
-              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm" />
+            <input
+              type="text"
+              value={modelName}
+              onChange={(e) => setModelName(e.target.value)}
+              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm"
+            />
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium mb-1">Max Tokens</label>
-              <input type="number" value={maxTokens} onChange={(e) => setMaxTokens(Number(e.target.value))}
-                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm" />
+              <input
+                type="number"
+                value={maxTokens}
+                onChange={(e) => setMaxTokens(Number(e.target.value))}
+                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm"
+              />
             </div>
             <div>
               <label className="block text-sm font-medium mb-1">Temperature</label>
-              <input type="number" step="0.1" min="0" max="2" value={temperature} onChange={(e) => setTemperature(Number(e.target.value))}
-                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm" />
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="2"
+                value={temperature}
+                onChange={(e) => setTemperature(Number(e.target.value))}
+                className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm"
+              />
             </div>
           </div>
         </div>
 
-        {testResult && <div className={`mt-3 text-sm p-3 rounded ${testResult.startsWith('✅') ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>{testResult}</div>}
-        {successMsg && <div className="mt-3 text-sm p-3 rounded bg-green-50 text-green-700">{successMsg}</div>}
+        {testResult && (
+          <div
+            className={`mt-3 text-sm p-3 rounded ${testResult.startsWith('✅') ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}
+          >
+            {testResult}
+          </div>
+        )}
+        {successMsg && (
+          <div className="mt-3 text-sm p-3 rounded bg-green-50 text-green-700">{successMsg}</div>
+        )}
         {error && <div className="mt-3 text-sm p-3 rounded bg-red-50 text-red-700">{error}</div>}
 
         <div className="flex gap-3 mt-4">
-          <button onClick={handleTest} disabled={testing || !apiKey}
-            className="px-4 py-2 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)] disabled:opacity-50">
+          <button
+            onClick={handleTest}
+            disabled={testing || !apiKey}
+            className="px-4 py-2 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)] disabled:opacity-50"
+          >
             {testing ? 'Testing...' : 'Test Connection'}
           </button>
-          <button onClick={handleSave} disabled={saving}
-            className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm hover:bg-[var(--primary-hover)] disabled:opacity-50">
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm hover:bg-[var(--primary-hover)] disabled:opacity-50"
+          >
             {saving ? 'Saving...' : 'Save'}
           </button>
           {hasConfig && (
-            <button onClick={handleDelete}
-              className="px-4 py-2 border border-red-200 text-red-600 rounded-lg text-sm hover:bg-red-50">
+            <button
+              onClick={handleDelete}
+              className="px-4 py-2 border border-red-200 text-red-600 rounded-lg text-sm hover:bg-red-50"
+            >
               Remove Config
             </button>
           )}

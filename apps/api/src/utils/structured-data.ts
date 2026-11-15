@@ -180,15 +180,14 @@ export function parseStructuredData(text: string): ParsedStructuredData {
  * Also removes unterminated blocks (truncated stream) so raw markup never leaks.
  */
 export function stripStructuredData(text: string): string {
-  return text
-    .replace(
-      /\{\{\s*recipe\s+[^}]+?\s*\}\}[\s\S]*?\{\{\s*\/\s*recipe\s*\}\}/gi,
-      '',
-    )
-    .replace(/<<\s*meal_plan\s+[^>]+?\s*>[\s\S]*?\/\s*meal_plan\s*>/gi, '')
-    // Leftover opening markers mean the block was never closed — drop the tail.
-    .replace(/\{\{\s*recipe\b[\s\S]*$/i, '')
-    .replace(/<<\s*meal_plan\b[\s\S]*$/i, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return (
+    text
+      .replace(/\{\{\s*recipe\s+[^}]+?\s*\}\}[\s\S]*?\{\{\s*\/\s*recipe\s*\}\}/gi, '')
+      .replace(/<<\s*meal_plan\s+[^>]+?\s*>[\s\S]*?\/\s*meal_plan\s*>/gi, '')
+      // Leftover opening markers mean the block was never closed — drop the tail.
+      .replace(/\{\{\s*recipe\b[\s\S]*$/i, '')
+      .replace(/<<\s*meal_plan\b[\s\S]*$/i, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  );
 }

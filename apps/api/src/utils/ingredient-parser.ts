@@ -30,7 +30,7 @@ const UNIT_PATTERNS = [
   /^(stick|sticks)$/i,
   /^(head|heads)$/i,
   /^(handful|handfuls)$/i,
-  /^(medium|large|small)$/i,  // size descriptors
+  /^(medium|large|small)$/i, // size descriptors
 ];
 
 const FRACTION_RE = /^(\d+)\/(\d+)$/;
@@ -69,7 +69,9 @@ export function parseIngredient(input: string): ParsedIngredient {
       // Handle mixed fractions like "1 1/2"
       const mixedMatch = trimmed.match(MIXED_FRACTION_RE);
       if (mixedMatch) {
-        quantity = parseInt(mixedMatch[1]!, 10) + parseInt(mixedMatch[2]!, 10) / parseInt(mixedMatch[3]!, 10);
+        quantity =
+          parseInt(mixedMatch[1]!, 10) +
+          parseInt(mixedMatch[2]!, 10) / parseInt(mixedMatch[3]!, 10);
         idx = 2; // skip "1" and "1/2"
       } else {
         const num = parseFloat(first);
@@ -84,7 +86,7 @@ export function parseIngredient(input: string): ParsedIngredient {
   // Try to parse unit from the next part
   if (idx > 0 && parts.length > idx) {
     const next = parts[idx]!;
-    if (UNIT_PATTERNS.some(p => p.test(next))) {
+    if (UNIT_PATTERNS.some((p) => p.test(next))) {
       unit = next.toLowerCase();
       idx++;
     }
@@ -195,7 +197,10 @@ export function quantityToGrams(parsed: ParsedIngredient): number | null {
 export function normalizeForSearch(parsed: ParsedIngredient): string {
   // Remove common descriptors that confuse USDA search
   const name = parsed.ingredient
-    .replace(/,?\s*(optional|to taste|fresh|dried|cooked|raw|chopped|diced|minced|sliced|peeled|whole|ground|powdered|organic)\b/gi, '')
+    .replace(
+      /,?\s*(optional|to taste|fresh|dried|cooked|raw|chopped|diced|minced|sliced|peeled|whole|ground|powdered|organic)\b/gi,
+      '',
+    )
     .replace(/\s+/g, ' ')
     .trim();
 

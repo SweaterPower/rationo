@@ -22,11 +22,11 @@ services:
       POSTGRES_PASSWORD: rationo_pass
       POSTGRES_DB: rationo
     ports:
-      - "5432:5432"
+      - '5432:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U rationo"]
+      test: ['CMD-SHELL', 'pg_isready -U rationo']
       interval: 5s
       timeout: 5s
       retries: 5
@@ -36,9 +36,9 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - '6379:6379'
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
       timeout: 5s
       retries: 5
@@ -74,7 +74,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "3001:3001"
+      - '3001:3001'
     environment:
       DATABASE_URL: postgres://rationo:rationo_pass@postgres:5432/rationo
       REDIS_URL: redis://redis:6379
@@ -89,7 +89,7 @@ services:
       redis:
         condition: service_healthy
     working_dir: /app/apps/api
-    command: ["npx", "tsx", "watch", "src/index.ts"]
+    command: ['npx', 'tsx', 'watch', 'src/index.ts']
     restart: unless-stopped
 
   # ── Web Server (Next.js 15) ───────────────────────────────────────────
@@ -98,7 +98,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "3000:3000"
+      - '3000:3000'
     environment:
       DATABASE_URL: postgres://rationo:rationo_pass@postgres:5432/rationo
       REDIS_URL: redis://redis:6379
@@ -112,7 +112,7 @@ services:
     depends_on:
       - api
     working_dir: /app/apps/web
-    command: ["npx", "next", "dev"]
+    command: ['npx', 'next', 'dev']
     restart: unless-stopped
 
 volumes:

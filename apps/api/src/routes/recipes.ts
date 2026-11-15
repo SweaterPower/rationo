@@ -117,7 +117,9 @@ router.post('/extract', zValidator('json', extractUrlSchema), async (c) => {
 
   const spoonacularKey = process.env.SPOONACULAR_API_KEY;
   if (!spoonacularKey) {
-    throw new HTTPException(400, { message: 'Spoonacular API key not configured for URL extraction' });
+    throw new HTTPException(400, {
+      message: 'Spoonacular API key not configured for URL extraction',
+    });
   }
 
   try {

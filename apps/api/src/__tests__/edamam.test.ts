@@ -42,10 +42,13 @@ describe('Edamam nutrition client', () => {
       },
     };
 
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: vi.fn().mockResolvedValue(mockResponse),
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue(mockResponse),
+      }),
+    );
 
     const { getEdamamNutrition } = await import('../utils/edamam');
     const result = await getEdamamNutrition(
@@ -55,12 +58,12 @@ describe('Edamam nutrition client', () => {
 
     expect(result.source).toBe('edamam');
     expect(result.nutrition.calories).toBe(400); // 800 / 2 servings
-    expect(result.nutrition.protein).toBe(20);   // 40 / 2
-    expect(result.nutrition.fat).toBe(12.5);      // 25 / 2
-    expect(result.nutrition.carbs).toBe(45);      // 90 / 2
-    expect(result.nutrition.fiber).toBe(5);       // 10 / 2
-    expect(result.nutrition.sugar).toBe(4);       // 8 / 2
-    expect(result.nutrition.sodium).toBe(300);    // 600 / 2
+    expect(result.nutrition.protein).toBe(20); // 40 / 2
+    expect(result.nutrition.fat).toBe(12.5); // 25 / 2
+    expect(result.nutrition.carbs).toBe(45); // 90 / 2
+    expect(result.nutrition.fiber).toBe(5); // 10 / 2
+    expect(result.nutrition.sugar).toBe(4); // 8 / 2
+    expect(result.nutrition.sodium).toBe(300); // 600 / 2
   });
 
   it('throws when Edamam credentials are missing', async () => {
@@ -68,16 +71,19 @@ describe('Edamam nutrition client', () => {
     delete process.env.EDAMAM_APP_KEY;
 
     const { getEdamamNutrition } = await import('../utils/edamam');
-    await expect(
-      getEdamamNutrition(['1 cup flour'], 1),
-    ).rejects.toThrow('Edamam API credentials not configured');
+    await expect(getEdamamNutrition(['1 cup flour'], 1)).rejects.toThrow(
+      'Edamam API credentials not configured',
+    );
   });
 
   it('returns low confidence when Edamam returns 422', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: false,
-      status: 422,
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 422,
+      }),
+    );
 
     const { getEdamamNutrition } = await import('../utils/edamam');
     const result = await getEdamamNutrition(['weird ingredient ???'], 2);
@@ -119,10 +125,13 @@ describe('Edamam nutrition client', () => {
       },
     };
 
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: vi.fn().mockResolvedValue(mockResponse),
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue(mockResponse),
+      }),
+    );
 
     const { getEdamamNutrition } = await import('../utils/edamam');
     await getEdamamNutrition(['1 cup chicken'], 1);

@@ -89,7 +89,16 @@ describe('system-prompt builder', () => {
       profile: null,
       phase: 'suggesting_recipes',
       recipes: [
-        { id: 'recipe_1', title: 'Pasta', calories: 450, protein: '20g', fat: '15g', carbs: '50g', servings: 4, tags: ['italian'] },
+        {
+          id: 'recipe_1',
+          title: 'Pasta',
+          calories: 450,
+          protein: '20g',
+          fat: '15g',
+          carbs: '50g',
+          servings: 4,
+          tags: ['italian'],
+        },
       ],
     });
 
@@ -104,8 +113,26 @@ describe('system-prompt builder', () => {
       profile: null,
       phase: 'planning',
       recipes: [
-        { id: 'recipe_1', title: 'Pasta', calories: 450, protein: '20g', fat: '15g', carbs: '50g', servings: 4, tags: ['italian'] },
-        { id: 'recipe_2', title: 'Salad', calories: 200, protein: '10g', fat: '5g', carbs: '25g', servings: 2, tags: ['healthy'] },
+        {
+          id: 'recipe_1',
+          title: 'Pasta',
+          calories: 450,
+          protein: '20g',
+          fat: '15g',
+          carbs: '50g',
+          servings: 4,
+          tags: ['italian'],
+        },
+        {
+          id: 'recipe_2',
+          title: 'Salad',
+          calories: 200,
+          protein: '10g',
+          fat: '5g',
+          carbs: '25g',
+          servings: 2,
+          tags: ['healthy'],
+        },
       ],
     });
 

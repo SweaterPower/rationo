@@ -123,19 +123,21 @@ describe('AppState store', () => {
     const { useAppStore } = await import('../app-store');
     // Manually set up a session
     useAppStore.setState({
-      sessions: [{
-        id: 'session-1',
-        status: 'suggesting_recipes',
-        context: {
-          phase: 'suggesting_recipes',
-          recipeCounter: 0,
-          recipes: {},
-          tentativePlan: null,
-          appliedPlan: null,
+      sessions: [
+        {
+          id: 'session-1',
+          status: 'suggesting_recipes',
+          context: {
+            phase: 'suggesting_recipes',
+            recipeCounter: 0,
+            recipes: {},
+            tentativePlan: null,
+            appliedPlan: null,
+          },
+          messages: [],
+          tabState: { activeTab: 'chat', recipesEnabled: false, mealPlanEnabled: false },
         },
-        messages: [],
-        tabState: { activeTab: 'chat', recipesEnabled: false, mealPlanEnabled: false },
-      }],
+      ],
       activeSessionId: 'session-1',
     });
 
@@ -168,36 +170,38 @@ describe('AppState store', () => {
   it('updates an existing recipe in context', async () => {
     const { useAppStore } = await import('../app-store');
     useAppStore.setState({
-      sessions: [{
-        id: 'session-1',
-        status: 'suggesting_recipes',
-        context: {
-          phase: 'suggesting_recipes',
-          recipeCounter: 1,
-          recipes: {
-            recipe_1: {
-              id: 'recipe_1',
-              title: 'Original',
-              source: 'llm_generated' as const,
-              servings: 4,
-              prep_time: 10,
-              cook_time: 20,
-              calories: 400,
-              protein: '25g',
-              fat: '15g',
-              carbs: '40g',
-              tags: [],
-              ingredients: [],
-              instructions: [],
-              status: 'pending' as const,
+      sessions: [
+        {
+          id: 'session-1',
+          status: 'suggesting_recipes',
+          context: {
+            phase: 'suggesting_recipes',
+            recipeCounter: 1,
+            recipes: {
+              recipe_1: {
+                id: 'recipe_1',
+                title: 'Original',
+                source: 'llm_generated' as const,
+                servings: 4,
+                prep_time: 10,
+                cook_time: 20,
+                calories: 400,
+                protein: '25g',
+                fat: '15g',
+                carbs: '40g',
+                tags: [],
+                ingredients: [],
+                instructions: [],
+                status: 'pending' as const,
+              },
             },
+            tentativePlan: null,
+            appliedPlan: null,
           },
-          tentativePlan: null,
-          appliedPlan: null,
+          messages: [],
+          tabState: { activeTab: 'chat', recipesEnabled: true, mealPlanEnabled: false },
         },
-        messages: [],
-        tabState: { activeTab: 'chat', recipesEnabled: true, mealPlanEnabled: false },
-      }],
+      ],
       activeSessionId: 'session-1',
     });
 
@@ -239,21 +243,38 @@ describe('AppState store', () => {
   it('removes a recipe from context and disables recipes tab when empty', async () => {
     const { useAppStore } = await import('../app-store');
     useAppStore.setState({
-      sessions: [{
-        id: 'session-1',
-        status: 'suggesting_recipes',
-        context: {
-          phase: 'suggesting_recipes',
-          recipeCounter: 2,
-          recipes: {
-            recipe_1: { id: 'recipe_1', title: 'Recipe 1', source: 'llm_generated' as const, servings: 2, prep_time: 5, cook_time: 10, calories: 200, protein: '10g', fat: '5g', carbs: '20g', tags: [], ingredients: [], instructions: [], status: 'pending' as const },
+      sessions: [
+        {
+          id: 'session-1',
+          status: 'suggesting_recipes',
+          context: {
+            phase: 'suggesting_recipes',
+            recipeCounter: 2,
+            recipes: {
+              recipe_1: {
+                id: 'recipe_1',
+                title: 'Recipe 1',
+                source: 'llm_generated' as const,
+                servings: 2,
+                prep_time: 5,
+                cook_time: 10,
+                calories: 200,
+                protein: '10g',
+                fat: '5g',
+                carbs: '20g',
+                tags: [],
+                ingredients: [],
+                instructions: [],
+                status: 'pending' as const,
+              },
+            },
+            tentativePlan: null,
+            appliedPlan: null,
           },
-          tentativePlan: null,
-          appliedPlan: null,
+          messages: [],
+          tabState: { activeTab: 'chat', recipesEnabled: true, mealPlanEnabled: false },
         },
-        messages: [],
-        tabState: { activeTab: 'chat', recipesEnabled: true, mealPlanEnabled: false },
-      }],
+      ],
       activeSessionId: 'session-1',
     });
 
@@ -267,19 +288,21 @@ describe('AppState store', () => {
   it('sets and applies tentative plans', async () => {
     const { useAppStore } = await import('../app-store');
     useAppStore.setState({
-      sessions: [{
-        id: 'session-1',
-        status: 'suggesting_recipes',
-        context: {
-          phase: 'suggesting_recipes',
-          recipeCounter: 0,
-          recipes: {},
-          tentativePlan: null,
-          appliedPlan: null,
+      sessions: [
+        {
+          id: 'session-1',
+          status: 'suggesting_recipes',
+          context: {
+            phase: 'suggesting_recipes',
+            recipeCounter: 0,
+            recipes: {},
+            tentativePlan: null,
+            appliedPlan: null,
+          },
+          messages: [],
+          tabState: { activeTab: 'chat', recipesEnabled: false, mealPlanEnabled: false },
         },
-        messages: [],
-        tabState: { activeTab: 'chat', recipesEnabled: false, mealPlanEnabled: false },
-      }],
+      ],
       activeSessionId: 'session-1',
     });
 
@@ -287,7 +310,10 @@ describe('AppState store', () => {
       start_date: '2026-07-06',
       end_date: '2026-07-08',
       days: [
-        { date: '2026-07-06', meals: [{ date: '2026-07-06', slot: 'breakfast', recipe_id: 'recipe_1', servings: 1 }] },
+        {
+          date: '2026-07-06',
+          meals: [{ date: '2026-07-06', slot: 'breakfast', recipe_id: 'recipe_1', servings: 1 }],
+        },
       ],
     };
 
@@ -302,31 +328,33 @@ describe('AppState store', () => {
   it('moves a meal between slots (swap)', async () => {
     const { useAppStore } = await import('../app-store');
     useAppStore.setState({
-      sessions: [{
-        id: 'session-1',
-        status: 'planning',
-        context: {
-          phase: 'planning',
-          recipeCounter: 2,
-          recipes: {},
-          tentativePlan: {
-            start_date: '2026-07-06',
-            end_date: '2026-07-06',
-            days: [
-              {
-                date: '2026-07-06',
-                meals: [
-                  { date: '2026-07-06', slot: 'breakfast', recipe_id: 'recipe_1', servings: 1 },
-                  { date: '2026-07-06', slot: 'lunch', recipe_id: 'recipe_2', servings: 1 },
-                ],
-              },
-            ],
+      sessions: [
+        {
+          id: 'session-1',
+          status: 'planning',
+          context: {
+            phase: 'planning',
+            recipeCounter: 2,
+            recipes: {},
+            tentativePlan: {
+              start_date: '2026-07-06',
+              end_date: '2026-07-06',
+              days: [
+                {
+                  date: '2026-07-06',
+                  meals: [
+                    { date: '2026-07-06', slot: 'breakfast', recipe_id: 'recipe_1', servings: 1 },
+                    { date: '2026-07-06', slot: 'lunch', recipe_id: 'recipe_2', servings: 1 },
+                  ],
+                },
+              ],
+            },
+            appliedPlan: null,
           },
-          appliedPlan: null,
+          messages: [],
+          tabState: { activeTab: 'chat', recipesEnabled: true, mealPlanEnabled: false },
         },
-        messages: [],
-        tabState: { activeTab: 'chat', recipesEnabled: true, mealPlanEnabled: false },
-      }],
+      ],
       activeSessionId: 'session-1',
     });
 
@@ -334,8 +362,8 @@ describe('AppState store', () => {
     useAppStore.getState().moveMeal('2026-07-06-lunch', '2026-07-06-breakfast');
 
     const meals = useAppStore.getState().sessions[0]!.context!.tentativePlan!.days[0]!.meals;
-    const breakfast = meals.find(m => m.slot === 'breakfast')!;
-    const lunch = meals.find(m => m.slot === 'lunch')!;
+    const breakfast = meals.find((m) => m.slot === 'breakfast')!;
+    const lunch = meals.find((m) => m.slot === 'lunch')!;
     expect(breakfast.recipe_id).toBe('recipe_2');
     expect(lunch.recipe_id).toBe('recipe_1');
   });
@@ -363,19 +391,21 @@ describe('AppState store', () => {
 
     const { useAppStore } = await import('../app-store');
     useAppStore.setState({
-      sessions: [{
-        id: 'session-1',
-        status: 'suggesting_recipes',
-        context: {
-          phase: 'suggesting_recipes',
-          recipeCounter: 0,
-          recipes: {},
-          tentativePlan: null,
-          appliedPlan: null,
+      sessions: [
+        {
+          id: 'session-1',
+          status: 'suggesting_recipes',
+          context: {
+            phase: 'suggesting_recipes',
+            recipeCounter: 0,
+            recipes: {},
+            tentativePlan: null,
+            appliedPlan: null,
+          },
+          messages: [],
+          tabState: { activeTab: 'chat', recipesEnabled: false, mealPlanEnabled: false },
         },
-        messages: [],
-        tabState: { activeTab: 'chat', recipesEnabled: false, mealPlanEnabled: false },
-      }],
+      ],
       activeSessionId: 'session-1',
     });
 

@@ -43,11 +43,7 @@ describe('ingredient-parser', () => {
 
   it('parses multiple ingredients', async () => {
     const { parseIngredients } = await import('../utils/ingredient-parser');
-    const results = parseIngredients([
-      '1 cup flour',
-      '2 tbsp sugar',
-      '1/2 tsp salt',
-    ]);
+    const results = parseIngredients(['1 cup flour', '2 tbsp sugar', '1/2 tsp salt']);
     expect(results).toHaveLength(3);
     expect(results[0]!.ingredient).toBe('flour');
     expect(results[1]!.ingredient).toBe('sugar');

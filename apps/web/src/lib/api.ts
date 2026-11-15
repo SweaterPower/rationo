@@ -30,7 +30,10 @@ export class ApiClient {
     } catch (err: any) {
       return {
         success: false,
-        error: err?.name === 'TimeoutError' ? 'Request timed out' : `Network error: ${err?.message ?? 'unreachable API'}`,
+        error:
+          err?.name === 'TimeoutError'
+            ? 'Request timed out'
+            : `Network error: ${err?.message ?? 'unreachable API'}`,
       };
     }
 
@@ -132,7 +135,11 @@ export class ApiClient {
         signal: AbortSignal.timeout(120_000),
       });
     } catch (err: any) {
-      callbacks.onError(err?.name === 'TimeoutError' ? 'Request timed out' : `Network error: ${err?.message ?? 'unreachable API'}`);
+      callbacks.onError(
+        err?.name === 'TimeoutError'
+          ? 'Request timed out'
+          : `Network error: ${err?.message ?? 'unreachable API'}`,
+      );
       return;
     }
 

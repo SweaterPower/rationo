@@ -18,7 +18,13 @@ const SLOT_LABELS: Record<string, string> = {
   snack_2: 'Snack 2',
 };
 
-export function MealPlanPreviewCard({ plan, recipes, onApply, onModify, loading }: MealPlanPreviewCardProps) {
+export function MealPlanPreviewCard({
+  plan,
+  recipes,
+  onApply,
+  onModify,
+  loading,
+}: MealPlanPreviewCardProps) {
   const totalDays = plan.days?.length ?? 0;
   const totalMeals = plan.days?.reduce((sum, d) => sum + d.meals.length, 0) ?? 0;
 
@@ -45,7 +51,8 @@ export function MealPlanPreviewCard({ plan, recipes, onApply, onModify, loading 
       <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--muted)]">
         <h3 className="font-semibold text-sm">Proposed Meal Plan</h3>
         <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
-          {plan.start_date} → {plan.end_date} · {totalDays} day{totalDays !== 1 ? 's' : ''} · {totalMeals} meal{totalMeals !== 1 ? 's' : ''}
+          {plan.start_date} → {plan.end_date} · {totalDays} day{totalDays !== 1 ? 's' : ''} ·{' '}
+          {totalMeals} meal{totalMeals !== 1 ? 's' : ''}
         </p>
       </div>
 

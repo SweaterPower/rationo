@@ -3,7 +3,9 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 // Mock the logger
 vi.mock('../middleware/logger', () => ({
-  pinoLogger: vi.fn().mockImplementation(async (_c: any, next: any) => { await next(); }),
+  pinoLogger: vi.fn().mockImplementation(async (_c: any, next: any) => {
+    await next();
+  }),
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
@@ -72,7 +74,9 @@ describe('errorHandler middleware', () => {
       throw new HTTPException(403, { message: 'Forbidden' });
     });
     await app.request('/test');
-    const errorCalls = (logger.error as any).mock.calls.filter((call: any[]) => call[0]?.err || call[0]?.message);
+    const errorCalls = (logger.error as any).mock.calls.filter(
+      (call: any[]) => call[0]?.err || call[0]?.message,
+    );
     expect(errorCalls.length).toBe(0);
   });
 });

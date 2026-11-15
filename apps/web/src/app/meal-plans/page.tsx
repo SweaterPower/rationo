@@ -29,9 +29,12 @@ export default function MealPlansPage() {
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {plans.map(plan => (
-            <Link key={plan.id} href={`/meal-plans/${plan.id}`}
-              className="block border border-[var(--border)] rounded-lg p-4 hover:shadow-md transition-shadow">
+          {plans.map((plan) => (
+            <Link
+              key={plan.id}
+              href={`/meal-plans/${plan.id}`}
+              className="block border border-[var(--border)] rounded-lg p-4 hover:shadow-md transition-shadow"
+            >
               <h2 className="font-semibold">{plan.title ?? 'Meal Plan'}</h2>
               <p className="text-sm text-[var(--muted-foreground)] mt-1">
                 {plan.startDate} → {plan.endDate}

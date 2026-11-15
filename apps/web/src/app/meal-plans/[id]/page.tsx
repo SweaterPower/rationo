@@ -42,12 +42,15 @@ interface MealPlanDetail {
     fat: number;
     carbs: number;
   };
-  dailyNutritionTotals?: Record<string, {
-    calories: number;
-    protein: number;
-    fat: number;
-    carbs: number;
-  }>;
+  dailyNutritionTotals?: Record<
+    string,
+    {
+      calories: number;
+      protein: number;
+      fat: number;
+      carbs: number;
+    }
+  >;
 }
 
 const SLOT_LABELS: Record<string, string> = {
@@ -75,11 +78,23 @@ export default function MealPlanDetailPage({ params }: { params: Promise<{ id: s
       }
     }
     load();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
-  if (loading) return <div className="flex items-center justify-center min-h-screen"><p className="text-[var(--muted-foreground)]">Loading...</p></div>;
-  if (!plan) return <div className="flex items-center justify-center min-h-screen"><p className="text-[var(--muted-foreground)]">Plan not found</p></div>;
+  if (loading)
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <p className="text-[var(--muted-foreground)]">Loading...</p>
+      </div>
+    );
+  if (!plan)
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <p className="text-[var(--muted-foreground)]">Plan not found</p>
+      </div>
+    );
 
   // Group items by date
   const byDate = (plan.items ?? []).reduce<Record<string, MealPlanItem[]>>((acc, item) => {
@@ -139,7 +154,7 @@ export default function MealPlanDetailPage({ params }: { params: Promise<{ id: s
         </span>
       </div>
 
-      {dates.map(date => {
+      {dates.map((date) => {
         const dayNut = getDailyNutrition(date);
         return (
           <div key={date} className="mb-6">
@@ -152,15 +167,19 @@ export default function MealPlanDetailPage({ params }: { params: Promise<{ id: s
                 })}
               </h2>
               <span className="text-xs text-[var(--muted-foreground)]">
-                {Math.round(dayNut.calories)} kcal · P:{Math.round(dayNut.protein)}g · F:{Math.round(dayNut.fat)}g · C:{Math.round(dayNut.carbs)}g
+                {Math.round(dayNut.calories)} kcal · P:{Math.round(dayNut.protein)}g · F:
+                {Math.round(dayNut.fat)}g · C:{Math.round(dayNut.carbs)}g
               </span>
             </div>
             <div className="space-y-2">
-              {(byDate[date] ?? []).map(item => {
+              {(byDate[date] ?? []).map((item) => {
                 const recipe = item.recipe;
                 const nutri = recipe?.nutritionValidated ?? recipe?.nutritionClaimed;
                 return (
-                  <div key={item.id} className="border border-[var(--border)] rounded-lg p-4 bg-white">
+                  <div
+                    key={item.id}
+                    className="border border-[var(--border)] rounded-lg p-4 bg-white"
+                  >
                     <div className="flex justify-between items-start">
                       <div className="flex-1">
                         <div className="flex items-center gap-2 mb-1">
@@ -171,9 +190,7 @@ export default function MealPlanDetailPage({ params }: { params: Promise<{ id: s
                             {item.servingsPlanned} serving{item.servingsPlanned !== 1 ? 's' : ''}
                           </span>
                         </div>
-                        <h3 className="font-medium text-sm">
-                          {recipe?.title ?? 'Unknown Recipe'}
-                        </h3>
+                        <h3 className="font-medium text-sm">{recipe?.title ?? 'Unknown Recipe'}</h3>
                         <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
                           Source: {recipe?.sourceType ?? 'N/A'}
                         </p>
@@ -187,7 +204,11 @@ export default function MealPlanDetailPage({ params }: { params: Promise<{ id: s
                         </div>
                       )}
                     </div>
-                    {item.notes && <p className="text-xs text-[var(--muted-foreground)] mt-2 italic">{item.notes}</p>}
+                    {item.notes && (
+                      <p className="text-xs text-[var(--muted-foreground)] mt-2 italic">
+                        {item.notes}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -218,7 +239,10 @@ export default function MealPlanDetailPage({ params }: { params: Promise<{ id: s
           </div>
         </div>
         <p className="text-xs text-[var(--muted-foreground)] text-center mt-2">
-          Per day avg: {dates.length ? Math.round(totalNutrition.calories / dates.length) : 0} kcal · P: {dates.length ? Math.round(totalNutrition.protein / dates.length) : 0}g · F: {dates.length ? Math.round(totalNutrition.fat / dates.length) : 0}g · C: {dates.length ? Math.round(totalNutrition.carbs / dates.length) : 0}g
+          Per day avg: {dates.length ? Math.round(totalNutrition.calories / dates.length) : 0} kcal
+          · P: {dates.length ? Math.round(totalNutrition.protein / dates.length) : 0}g · F:{' '}
+          {dates.length ? Math.round(totalNutrition.fat / dates.length) : 0}g · C:{' '}
+          {dates.length ? Math.round(totalNutrition.carbs / dates.length) : 0}g
         </p>
       </div>
     </div>

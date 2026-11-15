@@ -90,13 +90,22 @@ export default function HomePage() {
 
         {/* Bottom nav */}
         <div className="border-t border-[var(--border)] p-3 space-y-1">
-          <a href="/profile" className="block text-sm px-3 py-2 rounded hover:bg-white text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+          <a
+            href="/profile"
+            className="block text-sm px-3 py-2 rounded hover:bg-white text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+          >
             ⚙ Profile & Preferences
           </a>
-          <a href="/settings" className="block text-sm px-3 py-2 rounded hover:bg-white text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+          <a
+            href="/settings"
+            className="block text-sm px-3 py-2 rounded hover:bg-white text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+          >
             🔑 LLM Settings
           </a>
-          <a href="/meal-plans" className="block text-sm px-3 py-2 rounded hover:bg-white text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+          <a
+            href="/meal-plans"
+            className="block text-sm px-3 py-2 rounded hover:bg-white text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+          >
             📋 All Meal Plans
           </a>
         </div>

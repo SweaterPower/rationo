@@ -1,4 +1,16 @@
-import { pgTable, uuid, varchar, text, integer, timestamp, jsonb, boolean, date, numeric, index } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  uuid,
+  varchar,
+  text,
+  integer,
+  timestamp,
+  jsonb,
+  boolean,
+  date,
+  numeric,
+  index,
+} from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 // ── Users ──────────────────────────────────────────────────────────────────
@@ -18,10 +30,18 @@ export const userProfiles = pgTable('user_profiles', {
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' })
     .unique(),
-  dietaryRestrictions: text('dietary_restrictions').array().default(sql`'{}'::text[]`),
-  allergies: text('allergies').array().default(sql`'{}'::text[]`),
-  dislikedIngredients: text('disliked_ingredients').array().default(sql`'{}'::text[]`),
-  preferredCuisines: text('preferred_cuisines').array().default(sql`'{}'::text[]`),
+  dietaryRestrictions: text('dietary_restrictions')
+    .array()
+    .default(sql`'{}'::text[]`),
+  allergies: text('allergies')
+    .array()
+    .default(sql`'{}'::text[]`),
+  dislikedIngredients: text('disliked_ingredients')
+    .array()
+    .default(sql`'{}'::text[]`),
+  preferredCuisines: text('preferred_cuisines')
+    .array()
+    .default(sql`'{}'::text[]`),
   dailyCalorieTarget: integer('daily_calorie_target'),
   proteinPct: numeric('protein_pct', { precision: 5, scale: 2 }),
   fatPct: numeric('fat_pct', { precision: 5, scale: 2 }),
@@ -51,37 +71,46 @@ export const userLlmConfigs = pgTable('user_llm_configs', {
 });
 
 // ── Chat Sessions ──────────────────────────────────────────────────────────
-export const chatSessions = pgTable('chat_sessions', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  llmConfigId: uuid('llm_config_id')
-    .references(() => userLlmConfigs.id, { onDelete: 'set null' }),
-  status: varchar('status', { length: 50 }).default('suggesting_recipes').notNull(),
-  planStartDate: date('plan_start_date'),
-  planEndDate: date('plan_end_date'),
-  context: jsonb('context').default({}),
-  metadata: jsonb('metadata').default({}),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-}, (table) => ({
-  userIdIdx: index('idx_chat_sessions_user_id').on(table.userId),
-}));
+export const chatSessions = pgTable(
+  'chat_sessions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    llmConfigId: uuid('llm_config_id').references(() => userLlmConfigs.id, {
+      onDelete: 'set null',
+    }),
+    status: varchar('status', { length: 50 }).default('suggesting_recipes').notNull(),
+    planStartDate: date('plan_start_date'),
+    planEndDate: date('plan_end_date'),
+    context: jsonb('context').default({}),
+    metadata: jsonb('metadata').default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    userIdIdx: index('idx_chat_sessions_user_id').on(table.userId),
+  }),
+);
 
 // ── Chat Messages ──────────────────────────────────────────────────────────
-export const chatMessages = pgTable('chat_messages', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  sessionId: uuid('session_id')
-    .notNull()
-    .references(() => chatSessions.id, { onDelete: 'cascade' }),
-  role: varchar('role', { length: 20 }).notNull(),
-  content: text('content'),
-  toolCalls: jsonb('tool_calls'),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-}, (table) => ({
-  sessionIdIdx: index('idx_chat_messages_session_id').on(table.sessionId),
-}));
+export const chatMessages = pgTable(
+  'chat_messages',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => chatSessions.id, { onDelete: 'cascade' }),
+    role: varchar('role', { length: 20 }).notNull(),
+    content: text('content'),
+    toolCalls: jsonb('tool_calls'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    sessionIdIdx: index('idx_chat_messages_session_id').on(table.sessionId),
+  }),
+);
 
 // ── Recipes ────────────────────────────────────────────────────────────────
 export const recipes = pgTable('recipes', {
@@ -95,9 +124,15 @@ export const recipes = pgTable('recipes', {
   prepTimeMinutes: integer('prep_time_minutes'),
   cookTimeMinutes: integer('cook_time_minutes'),
   ingredients: jsonb('ingredients').default([]),
-  instructions: text('instructions').array().default(sql`'{}'::text[]`),
-  cuisine: text('cuisine').array().default(sql`'{}'::text[]`),
-  dietLabels: text('diet_labels').array().default(sql`'{}'::text[]`),
+  instructions: text('instructions')
+    .array()
+    .default(sql`'{}'::text[]`),
+  cuisine: text('cuisine')
+    .array()
+    .default(sql`'{}'::text[]`),
+  dietLabels: text('diet_labels')
+    .array()
+    .default(sql`'{}'::text[]`),
   nutritionClaimed: jsonb('nutrition_claimed'),
   nutritionValidated: jsonb('nutrition_validated'),
   isLlmGenerated: boolean('is_llm_generated').default(false),
@@ -105,44 +140,53 @@ export const recipes = pgTable('recipes', {
 });
 
 // ── Meal Plans ─────────────────────────────────────────────────────────────
-export const mealPlans = pgTable('meal_plans', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  chatSessionId: uuid('chat_session_id')
-    .references(() => chatSessions.id, { onDelete: 'set null' }),
-  title: varchar('title', { length: 255 }),
-  startDate: date('start_date').notNull(),
-  endDate: date('end_date').notNull(),
-  status: varchar('status', { length: 20 }).default('active'),
-  dailyNutritionTotals: jsonb('daily_nutrition_totals'),
-  totalNutrition: jsonb('total_nutrition'),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-}, (table) => ({
-  userIdIdx: index('idx_meal_plans_user_id').on(table.userId),
-  chatSessionIdIdx: index('idx_meal_plans_chat_session_id').on(table.chatSessionId),
-}));
+export const mealPlans = pgTable(
+  'meal_plans',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    chatSessionId: uuid('chat_session_id').references(() => chatSessions.id, {
+      onDelete: 'set null',
+    }),
+    title: varchar('title', { length: 255 }),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date').notNull(),
+    status: varchar('status', { length: 20 }).default('active'),
+    dailyNutritionTotals: jsonb('daily_nutrition_totals'),
+    totalNutrition: jsonb('total_nutrition'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    userIdIdx: index('idx_meal_plans_user_id').on(table.userId),
+    chatSessionIdIdx: index('idx_meal_plans_chat_session_id').on(table.chatSessionId),
+  }),
+);
 
 // ── Meal Plan Items ────────────────────────────────────────────────────────
-export const mealPlanItems = pgTable('meal_plan_items', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  mealPlanId: uuid('meal_plan_id')
-    .notNull()
-    .references(() => mealPlans.id, { onDelete: 'cascade' }),
-  recipeId: uuid('recipe_id')
-    .notNull()
-    .references(() => recipes.id, { onDelete: 'cascade' }),
-  date: date('date').notNull(),
-  mealSlot: varchar('meal_slot', { length: 20 }).notNull(),
-  servingsPlanned: integer('servings_planned').default(1),
-  notes: text('notes'),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-}, (table) => ({
-  mealPlanIdIdx: index('idx_meal_plan_items_meal_plan_id').on(table.mealPlanId),
-  recipeIdIdx: index('idx_meal_plan_items_recipe_id').on(table.recipeId),
-}));
+export const mealPlanItems = pgTable(
+  'meal_plan_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    mealPlanId: uuid('meal_plan_id')
+      .notNull()
+      .references(() => mealPlans.id, { onDelete: 'cascade' }),
+    recipeId: uuid('recipe_id')
+      .notNull()
+      .references(() => recipes.id, { onDelete: 'cascade' }),
+    date: date('date').notNull(),
+    mealSlot: varchar('meal_slot', { length: 20 }).notNull(),
+    servingsPlanned: integer('servings_planned').default(1),
+    notes: text('notes'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    mealPlanIdIdx: index('idx_meal_plan_items_meal_plan_id').on(table.mealPlanId),
+    recipeIdIdx: index('idx_meal_plan_items_recipe_id').on(table.recipeId),
+  }),
+);
 
 // ── Nutrition Cache ────────────────────────────────────────────────────────
 export const nutritionCache = pgTable('nutrition_cache', {

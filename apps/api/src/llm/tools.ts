@@ -29,7 +29,10 @@ export const searchRecipesTool = tool({
     query: z.string().describe('Natural language recipe search query'),
     cuisine: z.string().optional().describe('Cuisine filter (e.g., Italian, Mexican, Asian)'),
     diet: z.string().optional().describe('Diet filter (vegetarian, vegan, gluten-free, etc.)'),
-    intolerances: z.string().optional().describe('Comma-separated intolerances (e.g., dairy, gluten, peanuts)'),
+    intolerances: z
+      .string()
+      .optional()
+      .describe('Comma-separated intolerances (e.g., dairy, gluten, peanuts)'),
     maxCalories: z.number().optional().describe('Maximum calories per serving'),
     maxResults: z.number().default(5).describe('Number of results to return (max 20)'),
   }),
@@ -47,19 +50,23 @@ export const searchRecipesTool = tool({
         const data = await fetchJson(
           `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`,
         );
-        const results = ((data.meals ?? []) as any[]).slice(0, maxResults ?? 5).map((meal: any) => ({
-          id: `themealdb-${meal.idMeal}`,
-          source: 'themealdb',
-          title: meal.strMeal,
-          image_url: meal.strMealThumb,
-          cuisine: meal.strArea ? [meal.strArea] : [],
-          source_id: meal.idMeal,
-          source_url: meal.strSource,
-        }));
+        const results = ((data.meals ?? []) as any[])
+          .slice(0, maxResults ?? 5)
+          .map((meal: any) => ({
+            id: `themealdb-${meal.idMeal}`,
+            source: 'themealdb',
+            title: meal.strMeal,
+            image_url: meal.strMealThumb,
+            cuisine: meal.strArea ? [meal.strArea] : [],
+            source_id: meal.idMeal,
+            source_url: meal.strSource,
+          }));
         await cacheSet(cacheKey, results, RECIPE_TTL);
         return results;
       } catch {
-        return { error: 'No recipe sources configured. Please configure Spoonacular or use TheMealDB.' };
+        return {
+          error: 'No recipe sources configured. Please configure Spoonacular or use TheMealDB.',
+        };
       }
     }
 

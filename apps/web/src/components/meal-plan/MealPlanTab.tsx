@@ -82,7 +82,9 @@ function MealCell({
         <div
           {...drag.listeners}
           {...drag.attributes}
-          className={drag.isDragging ? 'opacity-40' : 'cursor-grab active:cursor-grabbing touch-none'}
+          className={
+            drag.isDragging ? 'opacity-40' : 'cursor-grab active:cursor-grabbing touch-none'
+          }
         >
           <p className="font-medium truncate" title={recipe.title}>
             {recipe.title}
@@ -116,7 +118,9 @@ function RecipeChip({ recipe }: { recipe: ParsedRecipe }) {
       {...drag.listeners}
       {...drag.attributes}
       className={`px-3 py-1.5 border border-[var(--border)] rounded text-xs touch-none ${
-        drag.isDragging ? 'opacity-40' : 'cursor-grab hover:bg-[var(--muted)] active:cursor-grabbing'
+        drag.isDragging
+          ? 'opacity-40'
+          : 'cursor-grab hover:bg-[var(--muted)] active:cursor-grabbing'
       }`}
     >
       {recipe.title}

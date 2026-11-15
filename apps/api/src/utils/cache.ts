@@ -87,7 +87,10 @@ export async function cacheDel(key: string): Promise<void> {
 /**
  * Build a cache key for recipe searches.
  */
-export function recipeSearchCacheKey(query: string, filters?: Record<string, string | undefined>): string {
+export function recipeSearchCacheKey(
+  query: string,
+  filters?: Record<string, string | undefined>,
+): string {
   const parts = [`recipe:search:${query.toLowerCase().replace(/\s+/g, '_')}`];
   if (filters) {
     for (const [k, v] of Object.entries(filters)) {

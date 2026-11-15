@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Hono } from 'hono';
 // Mock logger and auth middleware for route testing
 vi.mock('../middleware/logger', () => ({
-  pinoLogger: vi.fn().mockImplementation(async (_c: any, next: any) => { await next(); }),
+  pinoLogger: vi.fn().mockImplementation(async (_c: any, next: any) => {
+    await next();
+  }),
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 // Mock auth middleware to always pass and set userId
@@ -256,20 +258,23 @@ describe('Recipe Routes', () => {
 
   it('POST /api/recipes/search falls back to TheMealDB when Spoonacular is not configured', async () => {
     delete process.env.SPOONACULAR_API_KEY;
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: vi.fn().mockResolvedValue({
-        meals: [
-          {
-            idMeal: '52772',
-            strMeal: 'Teriyaki Chicken',
-            strMealThumb: 'img.jpg',
-            strArea: 'Japanese',
-            strSource: 'https://example.com',
-          },
-        ],
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          meals: [
+            {
+              idMeal: '52772',
+              strMeal: 'Teriyaki Chicken',
+              strMealThumb: 'img.jpg',
+              strArea: 'Japanese',
+              strSource: 'https://example.com',
+            },
+          ],
+        }),
       }),
-    }));
+    );
     const { default: recipeRoutes } = await import('../routes/recipes');
     const app = new Hono();
     app.route('/api/recipes', recipeRoutes);
@@ -290,12 +295,15 @@ describe('Recipe Routes', () => {
 
   it('POST /api/recipes/search calls Spoonacular and returns results', async () => {
     process.env.SPOONACULAR_API_KEY = 'test-key';
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: vi.fn().mockResolvedValue({
-        results: [{ id: 1, title: 'Pasta', image: 'img.jpg' }],
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          results: [{ id: 1, title: 'Pasta', image: 'img.jpg' }],
+        }),
       }),
-    }));
+    );
     const { default: recipeRoutes } = await import('../routes/recipes');
     const app = new Hono();
     app.route('/api/recipes', recipeRoutes);
@@ -315,14 +323,18 @@ describe('Recipe Routes', () => {
 
   it('POST /api/recipes/search falls back to TheMealDB when Spoonacular fails', async () => {
     process.env.SPOONACULAR_API_KEY = 'test-key';
-    vi.stubGlobal('fetch', vi.fn()
-      .mockRejectedValueOnce(new Error('Spoonacular down'))
-      .mockResolvedValueOnce({
-        ok: true,
-        json: vi.fn().mockResolvedValue({
-          meals: [{ idMeal: '52771', strMeal: 'Chicken Curry', strArea: 'Indian' }],
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Spoonacular down'))
+        .mockResolvedValueOnce({
+          ok: true,
+          json: vi.fn().mockResolvedValue({
+            meals: [{ idMeal: '52771', strMeal: 'Chicken Curry', strArea: 'Indian' }],
+          }),
         }),
-      }));
+    );
     const { default: recipeRoutes } = await import('../routes/recipes');
     const app = new Hono();
     app.route('/api/recipes', recipeRoutes);
@@ -342,10 +354,13 @@ describe('Recipe Routes', () => {
 
   it('GET /api/recipes/:id returns recipe detail', async () => {
     process.env.SPOONACULAR_API_KEY = 'test-key';
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: vi.fn().mockResolvedValue({ id: 12345, title: 'Pasta Detail' }),
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ id: 12345, title: 'Pasta Detail' }),
+      }),
+    );
     const { default: recipeRoutes } = await import('../routes/recipes');
     const app = new Hono();
     app.route('/api/recipes', recipeRoutes);
@@ -408,10 +423,13 @@ describe('Recipe Routes', () => {
 
   it('POST /api/recipes/extract extracts recipe from URL', async () => {
     process.env.SPOONACULAR_API_KEY = 'test-key';
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: vi.fn().mockResolvedValue({ title: 'Extracted Recipe', ingredients: [] }),
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ title: 'Extracted Recipe', ingredients: [] }),
+      }),
+    );
     const { default: recipeRoutes } = await import('../routes/recipes');
     const app = new Hono();
     app.route('/api/recipes', recipeRoutes);

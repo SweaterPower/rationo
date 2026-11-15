@@ -39,24 +39,29 @@ describe('validation-service', () => {
   beforeEach(() => {
     process.env.USDA_FDC_API_KEY = 'test-usda-key';
     fetchResponseData = {
-      foods: [{
-        fdcId: 123,
-        foodNutrients: [
-          { nutrientId: 1008, value: 165 },
-          { nutrientId: 1003, value: 31 },
-          { nutrientId: 1004, value: 3.6 },
-          { nutrientId: 1005, value: 0 },
-          { nutrientId: 1079, value: 0 },
-          { nutrientId: 2000, value: 0 },
-          { nutrientId: 1093, value: 74 },
-        ],
-      }],
+      foods: [
+        {
+          fdcId: 123,
+          foodNutrients: [
+            { nutrientId: 1008, value: 165 },
+            { nutrientId: 1003, value: 31 },
+            { nutrientId: 1004, value: 3.6 },
+            { nutrientId: 1005, value: 0 },
+            { nutrientId: 1079, value: 0 },
+            { nutrientId: 2000, value: 0 },
+            { nutrientId: 1093, value: 74 },
+          ],
+        },
+      ],
     };
     // Mock fetch for USDA calls — uses mutable fetchResponseData so tests can change it
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: vi.fn().mockImplementation(() => Promise.resolve(fetchResponseData)),
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockImplementation(() => Promise.resolve(fetchResponseData)),
+      }),
+    );
   });
 
   afterEach(() => {

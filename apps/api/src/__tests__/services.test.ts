@@ -68,7 +68,11 @@ describe('UserProfileService', () => {
     mockDb.$dynamic.mockReturnValue(mockDb);
     // Simulate empty result
     const mockSelect = vi.fn().mockResolvedValue([]);
-    mockDb.select.mockReturnValue({ from: vi.fn().mockReturnValue({ where: vi.fn().mockReturnThis(), $dynamic: vi.fn().mockReturnThis() }) });
+    mockDb.select.mockReturnValue({
+      from: vi
+        .fn()
+        .mockReturnValue({ where: vi.fn().mockReturnThis(), $dynamic: vi.fn().mockReturnThis() }),
+    });
     mockDb.select = mockSelect;
     mockDb.from.mockReturnValue({ where: vi.fn().mockResolvedValue([]) });
 
@@ -86,12 +90,14 @@ describe('UserProfileService', () => {
   it('getProfile returns profile when it exists', async () => {
     const chain = {
       from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockResolvedValue([{
-        id: 'profile-1',
-        userId: 'user-1',
-        dietaryRestrictions: ['Vegetarian'],
-        mealsPerDay: 3,
-      }]),
+      where: vi.fn().mockResolvedValue([
+        {
+          id: 'profile-1',
+          userId: 'user-1',
+          dietaryRestrictions: ['Vegetarian'],
+          mealsPerDay: 3,
+        },
+      ]),
     };
     mockDb.select.mockReturnValue(chain);
 
@@ -113,12 +119,14 @@ describe('UserProfileService', () => {
     // Second call (insert returning)
     const insertChain = {
       values: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'profile-1',
-        userId: 'user-1',
-        dietaryRestrictions: ['Vegan'],
-        mealsPerDay: 3,
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'profile-1',
+          userId: 'user-1',
+          dietaryRestrictions: ['Vegan'],
+          mealsPerDay: 3,
+        },
+      ]),
     };
 
     mockDb.select.mockReturnValue(getProfileChain);
@@ -139,19 +147,23 @@ describe('UserProfileService', () => {
   it('updateProfile updates existing profile', async () => {
     const getProfileChain = {
       from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockResolvedValue([{
-        id: 'profile-1',
-        userId: 'user-1',
-      }]),
+      where: vi.fn().mockResolvedValue([
+        {
+          id: 'profile-1',
+          userId: 'user-1',
+        },
+      ]),
     };
     const updateChain = {
       set: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'profile-1',
-        userId: 'user-1',
-        dietaryRestrictions: ['Gluten-Free'],
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'profile-1',
+          userId: 'user-1',
+          dietaryRestrictions: ['Gluten-Free'],
+        },
+      ]),
     };
 
     mockDb.select.mockReturnValue(getProfileChain);
@@ -195,13 +207,15 @@ describe('LlmConfigService', () => {
   it('getConfig returns stored config when it exists', async () => {
     mockDb.select.mockReturnValue({
       from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockResolvedValue([{
-        id: 'config-1',
-        userId: 'user-1',
-        provider: 'openai-compatible',
-        baseUrl: 'https://api.openai.com/v1',
-        modelName: 'gpt-4o',
-      }]),
+      where: vi.fn().mockResolvedValue([
+        {
+          id: 'config-1',
+          userId: 'user-1',
+          provider: 'openai-compatible',
+          baseUrl: 'https://api.openai.com/v1',
+          modelName: 'gpt-4o',
+        },
+      ]),
     });
 
     const { LlmConfigService } = await import('../services/index');
@@ -221,12 +235,14 @@ describe('LlmConfigService', () => {
     });
     mockDb.insert.mockReturnValue({
       values: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'config-1',
-        provider: 'openai-compatible',
-        baseUrl: 'https://api.openai.com/v1',
-        modelName: 'gpt-4o',
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'config-1',
+          provider: 'openai-compatible',
+          baseUrl: 'https://api.openai.com/v1',
+          modelName: 'gpt-4o',
+        },
+      ]),
     });
 
     const { LlmConfigService } = await import('../services/index');
@@ -254,12 +270,14 @@ describe('LlmConfigService', () => {
     mockDb.update.mockReturnValue({
       set: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'config-1',
-        provider: 'openai-compatible',
-        baseUrl: 'https://new.api.com/v1',
-        modelName: 'gpt-4-turbo',
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'config-1',
+          provider: 'openai-compatible',
+          baseUrl: 'https://new.api.com/v1',
+          modelName: 'gpt-4-turbo',
+        },
+      ]),
     });
 
     const { LlmConfigService } = await import('../services/index');
@@ -304,18 +322,20 @@ describe('ChatSessionService', () => {
   it('createSession creates with default context', async () => {
     mockDb.insert.mockReturnValue({
       values: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'session-1',
-        userId: 'user-1',
-        status: 'suggesting_recipes',
-        context: {
-          phase: 'suggesting_recipes',
-          recipeCounter: 0,
-          recipes: {},
-          tentativePlan: null,
-          appliedPlan: null,
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'session-1',
+          userId: 'user-1',
+          status: 'suggesting_recipes',
+          context: {
+            phase: 'suggesting_recipes',
+            recipeCounter: 0,
+            recipes: {},
+            tentativePlan: null,
+            appliedPlan: null,
+          },
         },
-      }]),
+      ]),
     });
 
     const { ChatSessionService } = await import('../services/index');
@@ -331,12 +351,14 @@ describe('ChatSessionService', () => {
   it('createSession with plan dates', async () => {
     mockDb.insert.mockReturnValue({
       values: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'session-2',
-        userId: 'user-1',
-        planStartDate: '2026-07-06',
-        planEndDate: '2026-07-12',
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'session-2',
+          userId: 'user-1',
+          planStartDate: '2026-07-06',
+          planEndDate: '2026-07-12',
+        },
+      ]),
     });
 
     const { ChatSessionService } = await import('../services/index');
@@ -367,11 +389,13 @@ describe('ChatSessionService', () => {
   it('getSession returns session when found', async () => {
     mockDb.select.mockReturnValue({
       from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockResolvedValue([{
-        id: 'session-1',
-        userId: 'user-1',
-        status: 'planning',
-      }]),
+      where: vi.fn().mockResolvedValue([
+        {
+          id: 'session-1',
+          userId: 'user-1',
+          status: 'planning',
+        },
+      ]),
     });
 
     const { ChatSessionService } = await import('../services/index');
@@ -404,10 +428,12 @@ describe('ChatSessionService', () => {
     mockDb.update.mockReturnValue({
       set: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'session-1',
-        status: 'planning',
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'session-1',
+          status: 'planning',
+        },
+      ]),
     });
 
     const { ChatSessionService } = await import('../services/index');
@@ -438,12 +464,14 @@ describe('ChatSessionService', () => {
   it('addMessage creates a message', async () => {
     mockDb.insert.mockReturnValue({
       values: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'm1',
-        sessionId: 'session-1',
-        role: 'user',
-        content: 'Hello',
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'm1',
+          sessionId: 'session-1',
+          role: 'user',
+          content: 'Hello',
+        },
+      ]),
     });
 
     const { ChatSessionService } = await import('../services/index');
@@ -457,11 +485,13 @@ describe('ChatSessionService', () => {
   it('addMessage with tool calls', async () => {
     mockDb.insert.mockReturnValue({
       values: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'm2',
-        role: 'assistant',
-        toolCalls: [{ name: 'search_recipes', args: { query: 'pasta' } }],
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'm2',
+          role: 'assistant',
+          toolCalls: [{ name: 'search_recipes', args: { query: 'pasta' } }],
+        },
+      ]),
     });
 
     const { ChatSessionService } = await import('../services/index');
@@ -472,7 +502,7 @@ describe('ChatSessionService', () => {
       toolCalls: [{ name: 'search_recipes', args: { query: 'pasta' } }],
     });
     expect((msg as any).toolCalls).toBeDefined();
-    expect(((msg as any).toolCalls)[0].name).toBe('search_recipes');
+    expect((msg as any).toolCalls[0].name).toBe('search_recipes');
   });
 });
 
@@ -490,14 +520,16 @@ describe('MealPlanService', () => {
     // First insert returns the plan
     mockDb.insert.mockReturnValueOnce({
       values: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'plan-1',
-        userId: 'user-1',
-        title: 'Test Plan',
-        startDate: '2026-07-06',
-        endDate: '2026-07-12',
-        status: 'active',
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'plan-1',
+          userId: 'user-1',
+          title: 'Test Plan',
+          startDate: '2026-07-06',
+          endDate: '2026-07-12',
+          status: 'active',
+        },
+      ]),
     });
     // Second insert for items
     mockDb.insert.mockReturnValueOnce({
@@ -513,7 +545,12 @@ describe('MealPlanService', () => {
       startDate: '2026-07-06',
       endDate: '2026-07-12',
       items: [
-        { recipeId: 'recipe-uuid-1', date: '2026-07-06', mealSlot: 'breakfast', servingsPlanned: 1 },
+        {
+          recipeId: 'recipe-uuid-1',
+          date: '2026-07-06',
+          mealSlot: 'breakfast',
+          servingsPlanned: 1,
+        },
       ],
     });
 
@@ -525,12 +562,14 @@ describe('MealPlanService', () => {
   it('createMealPlan creates plan without items', async () => {
     mockDb.insert.mockReturnValue({
       values: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([{
-        id: 'plan-2',
-        title: 'Empty Plan',
-        startDate: '2026-07-06',
-        endDate: '2026-07-06',
-      }]),
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: 'plan-2',
+          title: 'Empty Plan',
+          startDate: '2026-07-06',
+          endDate: '2026-07-06',
+        },
+      ]),
     });
 
     const { MealPlanService } = await import('../services/index');
@@ -561,20 +600,34 @@ describe('MealPlanService', () => {
     // First select for plan
     mockDb.select.mockReturnValueOnce({
       from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockResolvedValue([{
-        id: 'plan-1',
-        title: 'My Plan',
-        startDate: '2026-07-06',
-        endDate: '2026-07-06',
-      }]),
+      where: vi.fn().mockResolvedValue([
+        {
+          id: 'plan-1',
+          title: 'My Plan',
+          startDate: '2026-07-06',
+          endDate: '2026-07-06',
+        },
+      ]),
     });
     // Second select for items
     mockDb.select.mockReturnValueOnce({
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockResolvedValue([
-        { id: 'item-1', mealPlanId: 'plan-1', recipeId: 'recipe-1', date: '2026-07-06', mealSlot: 'breakfast' },
-        { id: 'item-2', mealPlanId: 'plan-1', recipeId: 'recipe-2', date: '2026-07-06', mealSlot: 'lunch' },
+        {
+          id: 'item-1',
+          mealPlanId: 'plan-1',
+          recipeId: 'recipe-1',
+          date: '2026-07-06',
+          mealSlot: 'breakfast',
+        },
+        {
+          id: 'item-2',
+          mealPlanId: 'plan-1',
+          recipeId: 'recipe-2',
+          date: '2026-07-06',
+          mealSlot: 'lunch',
+        },
       ]),
     });
 

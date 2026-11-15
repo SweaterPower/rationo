@@ -1,7 +1,11 @@
 import { Queue, Worker, type Job } from 'bullmq';
 import type { ConnectionOptions } from 'bullmq';
 import Redis from 'ioredis';
-import { ValidationService, type ValidationRequest, type ValidationResponse } from './validation-service.js';
+import {
+  ValidationService,
+  type ValidationRequest,
+  type ValidationResponse,
+} from './validation-service.js';
 import { logger } from '../middleware/logger.js';
 
 const VALIDATION_QUEUE = 'recipe-validation';
@@ -36,8 +40,8 @@ function getQueue(): Queue {
       defaultJobOptions: {
         attempts: 2,
         backoff: { type: 'exponential', delay: 2000 } as const,
-        removeOnComplete: 100,      // keep last 100 completed
-        removeOnFail: 50,           // keep last 50 failed
+        removeOnComplete: 100, // keep last 100 completed
+        removeOnFail: 50, // keep last 50 failed
       },
     });
   }
@@ -60,11 +64,17 @@ function getWorker(): Worker {
     );
 
     worker.on('completed', (job: Job, result: ValidationResponse) => {
-      logger.info({ jobId: job.id, recipeId: job.data.recipeId, status: result.status }, 'Validation job completed');
+      logger.info(
+        { jobId: job.id, recipeId: job.data.recipeId, status: result.status },
+        'Validation job completed',
+      );
     });
 
     worker.on('failed', (job: Job | undefined, err: Error) => {
-      logger.error({ jobId: job?.id, recipeId: job?.data?.recipeId, error: err.message }, 'Validation job failed');
+      logger.error(
+        { jobId: job?.id, recipeId: job?.data?.recipeId, error: err.message },
+        'Validation job failed',
+      );
     });
   }
   return worker;

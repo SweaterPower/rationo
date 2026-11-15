@@ -3,7 +3,9 @@ import { Hono } from 'hono';
 
 // Mock the logger to avoid pino-pretty transport issues
 vi.mock('../middleware/logger', () => ({
-  pinoLogger: vi.fn().mockImplementation(async (_c: any, next: any) => { await next(); }),
+  pinoLogger: vi.fn().mockImplementation(async (_c: any, next: any) => {
+    await next();
+  }),
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 

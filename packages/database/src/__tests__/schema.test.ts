@@ -13,7 +13,9 @@ describe('@rationo/database schema', () => {
     expect(mod.mealPlanItems).toBeDefined();
     expect(mod.nutritionCache).toBeDefined();
     expect(mod.recipeCache).toBeDefined();
-    const tableNames = Object.keys(mod).filter(k => k !== 'getDb' && k !== 'closeDb' && k !== 'runMigration');
+    const tableNames = Object.keys(mod).filter(
+      (k) => k !== 'getDb' && k !== 'closeDb' && k !== 'runMigration',
+    );
     expect(tableNames).toHaveLength(10);
   });
 

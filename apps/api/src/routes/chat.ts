@@ -1,11 +1,21 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
-import { ChatSessionService, MealPlanService, UserProfileService, FinalizePlanError } from '../services/index.js';
+import {
+  ChatSessionService,
+  MealPlanService,
+  UserProfileService,
+  FinalizePlanError,
+} from '../services/index.js';
 import { LlmProviderService } from '../llm/provider.js';
 import { buildSystemPrompt } from '../llm/system-prompt.js';
 import { llmTools } from '../llm/tools.js';
 import { parseStructuredData, stripStructuredData } from '../utils/structured-data.js';
-import { createSessionSchema, sendMessageSchema, updateSessionSchema, updateContextSchema } from '../types/validation.js';
+import {
+  createSessionSchema,
+  sendMessageSchema,
+  updateSessionSchema,
+  updateContextSchema,
+} from '../types/validation.js';
 import { HTTPException } from 'hono/http-exception';
 import { logger } from '../middleware/logger.js';
 import type { SessionContext, ParsedRecipe } from '@rationo/shared';
@@ -150,17 +160,19 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
 
   // Build the system prompt with profile + phase instructions
   const systemPrompt = buildSystemPrompt({
-    profile: profile ? {
-      dietaryRestrictions: profile.dietaryRestrictions ?? [],
-      allergies: profile.allergies ?? [],
-      dislikedIngredients: profile.dislikedIngredients ?? [],
-      preferredCuisines: profile.preferredCuisines ?? [],
-      dailyCalorieTarget: profile.dailyCalorieTarget,
-      proteinPct: profile.proteinPct ? Number(profile.proteinPct) : null,
-      fatPct: profile.fatPct ? Number(profile.fatPct) : null,
-      carbPct: profile.carbPct ? Number(profile.carbPct) : null,
-      mealsPerDay: profile.mealsPerDay ?? 3,
-    } : null,
+    profile: profile
+      ? {
+          dietaryRestrictions: profile.dietaryRestrictions ?? [],
+          allergies: profile.allergies ?? [],
+          dislikedIngredients: profile.dislikedIngredients ?? [],
+          preferredCuisines: profile.preferredCuisines ?? [],
+          dailyCalorieTarget: profile.dailyCalorieTarget,
+          proteinPct: profile.proteinPct ? Number(profile.proteinPct) : null,
+          fatPct: profile.fatPct ? Number(profile.fatPct) : null,
+          carbPct: profile.carbPct ? Number(profile.carbPct) : null,
+          mealsPerDay: profile.mealsPerDay ?? 3,
+        }
+      : null,
     phase: context.phase ?? 'suggesting_recipes',
     recipes: Object.values(context.recipes ?? {}).map((r: ParsedRecipe) => ({
       id: r.id,
@@ -182,7 +194,10 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
   const llmMessages: Array<{ role: 'system' | 'user' | 'assistant' | 'tool'; content: string }> = [
     { role: 'system', content: systemPrompt },
     ...messages.map((m: any) => ({
-      role: m.role === 'tool_call' || m.role === 'tool_result' ? 'tool' as const : m.role as 'user' | 'assistant' | 'system',
+      role:
+        m.role === 'tool_call' || m.role === 'tool_result'
+          ? ('tool' as const)
+          : (m.role as 'user' | 'assistant' | 'system'),
       content: m.content ?? '',
     })),
   ];
@@ -203,7 +218,11 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
       // Handle client disconnect — stop streaming immediately
       const signal = c.req.raw.signal;
       if (signal.aborted) {
-        try { controller.close(); } catch { /* already closed */ }
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
         return;
       }
 
@@ -260,11 +279,12 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
             };
           }
           const recipeNums = parsed.recipes
-            .map(r => parseInt(r.id.split('_')[1] ?? '0', 10))
-            .filter(n => !isNaN(n));
-          context.recipeCounter = recipeNums.length > 0
-            ? Math.max(...recipeNums, context.recipeCounter)
-            : context.recipeCounter;
+            .map((r) => parseInt(r.id.split('_')[1] ?? '0', 10))
+            .filter((n) => !isNaN(n));
+          context.recipeCounter =
+            recipeNums.length > 0
+              ? Math.max(...recipeNums, context.recipeCounter)
+              : context.recipeCounter;
           context.phase = 'suggesting_recipes';
           contextUpdated = true;
         }
@@ -274,9 +294,9 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
           context.tentativePlan = {
             start_date: plan.start_date,
             end_date: plan.end_date,
-            days: plan.days.map(d => ({
+            days: plan.days.map((d) => ({
               date: d.date,
-              meals: d.meals.map(m => ({
+              meals: d.meals.map((m) => ({
                 date: d.date,
                 slot: m.slot,
                 recipe_id: m.recipe_id,
@@ -329,32 +349,33 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
             fullResponse += part.textDelta;
             controller.enqueue(
               encoder.encode(
-                `data: ${JSON.stringify({ type: 'chunk', content: part.textDelta })}\n\n`
-              )
+                `data: ${JSON.stringify({ type: 'chunk', content: part.textDelta })}\n\n`,
+              ),
             );
           } else if (part.type === 'tool-call') {
             controller.enqueue(
               encoder.encode(
-                `data: ${JSON.stringify({ type: 'tool-call', tool: part.toolName, args: part.args })}\n\n`
-              )
+                `data: ${JSON.stringify({ type: 'tool-call', tool: part.toolName, args: part.args })}\n\n`,
+              ),
             );
           } else if (part.type === 'tool-result') {
             controller.enqueue(
               encoder.encode(
-                `data: ${JSON.stringify({ type: 'tool-result', tool: part.toolName, result: part.result })}\n\n`
-              )
+                `data: ${JSON.stringify({ type: 'tool-result', tool: part.toolName, result: part.result })}\n\n`,
+              ),
             );
           } else if (part.type === 'error') {
             const err = part.error as { message?: string } | string | undefined;
             const msg = typeof err === 'string' ? err : (err?.message ?? 'LLM request failed');
             logger.error({ error: err }, 'LLM stream error event');
             controller.enqueue(
-              encoder.encode(
-                `data: ${JSON.stringify({ type: 'error', error: msg })}\n\n`
-              )
+              encoder.encode(`data: ${JSON.stringify({ type: 'error', error: msg })}\n\n`),
             );
           } else if (part.type === 'finish') {
-            logger.info({ finishReason: part.finishReason, usage: part.usage }, 'LLM stream finished');
+            logger.info(
+              { finishReason: part.finishReason, usage: part.usage },
+              'LLM stream finished',
+            );
           }
         }
       } catch (err: any) {
@@ -366,17 +387,23 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
           try {
             controller.enqueue(
               new TextEncoder().encode(
-                `data: ${JSON.stringify({ type: 'error', error: err.message ?? 'LLM request failed' })}\n\n`
-              )
+                `data: ${JSON.stringify({ type: 'error', error: err.message ?? 'LLM request failed' })}\n\n`,
+              ),
             );
-          } catch { /* closing */ }
+          } catch {
+            /* closing */
+          }
         }
       }
 
       // Persist whatever we received (complete or partial) so the turn isn't lost,
       // then send a terminal event so the client unblocks. Cleanup always runs.
       try {
-        let doneInfo: { displayContent: string; recipeCount: number; mealPlanCount: number } | null = null;
+        let doneInfo: {
+          displayContent: string;
+          recipeCount: number;
+          mealPlanCount: number;
+        } | null = null;
         if (fullResponse.trim().length > 0) {
           try {
             doneInfo = await persistTurn(fullResponse);
@@ -388,18 +415,24 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
         if (doneInfo) {
           controller.enqueue(
             encoder.encode(
-              `data: ${JSON.stringify({ type: 'done', content: doneInfo.displayContent, ...doneInfo })}\n\n`
-            )
+              `data: ${JSON.stringify({ type: 'done', content: doneInfo.displayContent, ...doneInfo })}\n\n`,
+            ),
           );
         } else if (!aborted && !signal.aborted) {
           controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ type: 'done', content: fullResponse, recipeCount: 0, mealPlanCount: 0 })}\n\n`)
+            encoder.encode(
+              `data: ${JSON.stringify({ type: 'done', content: fullResponse, recipeCount: 0, mealPlanCount: 0 })}\n\n`,
+            ),
           );
         }
       } finally {
         if (pingInterval) clearInterval(pingInterval);
         signal.removeEventListener('abort', onAbort);
-        try { controller.close(); } catch { /* already closed */ }
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
       }
     },
   });
@@ -480,7 +513,5 @@ router.post('/sessions/:id/finalize', async (c) => {
 
   return c.json({ success: true, data: result });
 });
-
-
 
 export default router;

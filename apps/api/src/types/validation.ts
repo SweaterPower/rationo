@@ -32,8 +32,14 @@ export const llmTestSchema = z.object({
 
 // Chat session validation
 export const createSessionSchema = z.object({
-  plan_start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  plan_end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  plan_start_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  plan_end_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
 });
 
 export const sendMessageSchema = z.object({
@@ -75,28 +81,34 @@ export const validateRecipeSchema = z.object({
 
 // Batch validation schema
 export const validateBatchSchema = z.object({
-  recipes: z.array(z.object({
-    recipeId: z.string().min(1),
-    ingredients: z.array(z.string()).min(1, 'At least one ingredient is required'),
-    servings: z.number().int().min(1),
-    claimedNutrition: z.object({
-      calories: z.number(),
-      protein: z.number(),
-      fat: z.number(),
-      carbs: z.number(),
-    }),
-  })).min(1, 'At least one recipe is required'),
+  recipes: z
+    .array(
+      z.object({
+        recipeId: z.string().min(1),
+        ingredients: z.array(z.string()).min(1, 'At least one ingredient is required'),
+        servings: z.number().int().min(1),
+        claimedNutrition: z.object({
+          calories: z.number(),
+          protein: z.number(),
+          fat: z.number(),
+          carbs: z.number(),
+        }),
+      }),
+    )
+    .min(1, 'At least one recipe is required'),
 });
 
 // Session update schema (for PATCH /sessions/:id)
 export const updateSessionSchema = z.object({
   status: z.enum(['suggesting_recipes', 'planning', 'completed', 'archived']).optional(),
-  context: z.object({
-    phase: z.enum(['suggesting_recipes', 'planning']).optional(),
-    recipes: z.record(z.string(), z.any()).optional(),
-    tentativePlan: z.any().nullable().optional(),
-    appliedPlan: z.any().nullable().optional(),
-  }).optional(),
+  context: z
+    .object({
+      phase: z.enum(['suggesting_recipes', 'planning']).optional(),
+      recipes: z.record(z.string(), z.any()).optional(),
+      tentativePlan: z.any().nullable().optional(),
+      appliedPlan: z.any().nullable().optional(),
+    })
+    .optional(),
 });
 
 // Session context update schema (for PATCH /sessions/:id/context).
@@ -115,11 +127,15 @@ export const createMealPlanSchema = z.object({
   title: z.string().optional(),
   start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  items: z.array(z.object({
-    recipe_id: z.string().uuid(),
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    meal_slot: z.enum(['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2']),
-    servings_planned: z.number().int().min(1).default(1),
-    notes: z.string().optional(),
-  })).optional(),
+  items: z
+    .array(
+      z.object({
+        recipe_id: z.string().uuid(),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        meal_slot: z.enum(['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2']),
+        servings_planned: z.number().int().min(1).default(1),
+        notes: z.string().optional(),
+      }),
+    )
+    .optional(),
 });

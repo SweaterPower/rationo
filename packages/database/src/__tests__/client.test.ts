@@ -35,7 +35,10 @@ describe('database client', () => {
     const { drizzle } = await import('drizzle-orm/postgres-js');
 
     const db = getDb();
-    expect(postgres).toHaveBeenCalledWith('postgres://user:pass@localhost:5432/testdb', { max: 10, prepare: false });
+    expect(postgres).toHaveBeenCalledWith('postgres://user:pass@localhost:5432/testdb', {
+      max: 10,
+      prepare: false,
+    });
     expect(drizzle).toHaveBeenCalled();
     expect(db).toBeDefined();
   });
@@ -47,7 +50,10 @@ describe('database client', () => {
 
     const db = getDb('postgres://custom:url@localhost:5432/mydb');
     expect(db).toBeDefined();
-    expect(postgres).toHaveBeenCalledWith('postgres://custom:url@localhost:5432/mydb', expect.any(Object));
+    expect(postgres).toHaveBeenCalledWith(
+      'postgres://custom:url@localhost:5432/mydb',
+      expect.any(Object),
+    );
   });
 
   it('getDb returns cached connection on subsequent calls', async () => {

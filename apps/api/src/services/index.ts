@@ -1,5 +1,14 @@
 import { getDb } from '@rationo/database';
-import { userProfiles, userLlmConfigs, chatSessions, recipes, mealPlans, mealPlanItems, chatMessages, users } from '@rationo/database';
+import {
+  userProfiles,
+  userLlmConfigs,
+  chatSessions,
+  recipes,
+  mealPlans,
+  mealPlanItems,
+  chatMessages,
+  users,
+} from '@rationo/database';
 import { eq, desc } from 'drizzle-orm';
 import type { UserProfile, ParsedRecipe } from '@rationo/shared';
 import { logger } from '../middleware/logger.js';
@@ -9,7 +18,10 @@ import { logger } from '../middleware/logger.js';
  * reference a recipe that exists in the session context.
  */
 export class FinalizePlanError extends Error {
-  constructor(message: string, public readonly skipped: string[] = []) {
+  constructor(
+    message: string,
+    public readonly skipped: string[] = [],
+  ) {
     super(message);
     this.name = 'FinalizePlanError';
   }
@@ -37,10 +49,7 @@ export class UserService {
 export class UserProfileService {
   async getProfile(userId: string) {
     const db = getDb();
-    const [profile] = await db
-      .select()
-      .from(userProfiles)
-      .where(eq(userProfiles.userId, userId));
+    const [profile] = await db.select().from(userProfiles).where(eq(userProfiles.userId, userId));
     return profile ?? null;
   }
 
@@ -75,16 +84,19 @@ export class LlmConfigService {
     return config ?? null;
   }
 
-  async upsertConfig(userId: string, data: {
-    provider: string;
-    baseUrl: string;
-    apiKeyEncrypted: string;
-    apiKeyNonce: string;
-    apiKeyTag: string;
-    modelName: string;
-    maxTokens?: number;
-    temperature?: number;
-  }) {
+  async upsertConfig(
+    userId: string,
+    data: {
+      provider: string;
+      baseUrl: string;
+      apiKeyEncrypted: string;
+      apiKeyNonce: string;
+      apiKeyTag: string;
+      modelName: string;
+      maxTokens?: number;
+      temperature?: number;
+    },
+  ) {
     const db = getDb();
     const existing = await this.getConfig(userId);
 
@@ -106,18 +118,19 @@ export class LlmConfigService {
 
   async deleteConfig(userId: string) {
     const db = getDb();
-    await db
-      .delete(userLlmConfigs)
-      .where(eq(userLlmConfigs.userId, userId));
+    await db.delete(userLlmConfigs).where(eq(userLlmConfigs.userId, userId));
   }
 }
 
 export class ChatSessionService {
-  async createSession(userId: string, data: {
-    llmConfigId?: string;
-    planStartDate?: string;
-    planEndDate?: string;
-  }) {
+  async createSession(
+    userId: string,
+    data: {
+      llmConfigId?: string;
+      planStartDate?: string;
+      planEndDate?: string;
+    },
+  ) {
     const db = getDb();
     const [session] = await db
       .insert(chatSessions)
@@ -141,10 +154,7 @@ export class ChatSessionService {
 
   async getSession(sessionId: string) {
     const db = getDb();
-    const [session] = await db
-      .select()
-      .from(chatSessions)
-      .where(eq(chatSessions.id, sessionId));
+    const [session] = await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId));
     return session ?? null;
   }
 
@@ -176,11 +186,14 @@ export class ChatSessionService {
       .orderBy(chatMessages.createdAt);
   }
 
-  async addMessage(sessionId: string, data: {
-    role: string;
-    content?: string;
-    toolCalls?: any;
-  }) {
+  async addMessage(
+    sessionId: string,
+    data: {
+      role: string;
+      content?: string;
+      toolCalls?: any;
+    },
+  ) {
     const db = getDb();
     const [message] = await db
       .insert(chatMessages)
@@ -196,18 +209,22 @@ export class ChatSessionService {
 }
 
 export class MealPlanService {
-  async createMealPlan(userId: string, sessionId: string, data: {
-    title?: string;
-    startDate: string;
-    endDate: string;
-    items?: Array<{
-      recipeId: string;
-      date: string;
-      mealSlot: string;
-      servingsPlanned?: number;
-      notes?: string;
-    }>;
-  }) {
+  async createMealPlan(
+    userId: string,
+    sessionId: string,
+    data: {
+      title?: string;
+      startDate: string;
+      endDate: string;
+      items?: Array<{
+        recipeId: string;
+        date: string;
+        mealSlot: string;
+        servingsPlanned?: number;
+        notes?: string;
+      }>;
+    },
+  ) {
     const db = getDb();
     const [plan] = await db
       .insert(mealPlans)
@@ -223,7 +240,7 @@ export class MealPlanService {
 
     if (data.items && data.items.length > 0) {
       await db.insert(mealPlanItems).values(
-        data.items.map(item => ({
+        data.items.map((item) => ({
           mealPlanId: plan!.id,
           recipeId: item.recipeId,
           date: item.date,
@@ -239,10 +256,7 @@ export class MealPlanService {
 
   async getMealPlan(planId: string) {
     const db = getDb();
-    const [plan] = await db
-      .select()
-      .from(mealPlans)
-      .where(eq(mealPlans.id, planId));
+    const [plan] = await db.select().from(mealPlans).where(eq(mealPlans.id, planId));
     return plan ?? null;
   }
 
@@ -330,9 +344,15 @@ export class MealPlanService {
 
       // Choose per-recipe nutrition: validated (ground truth) > claimed
       // These are per-serving values stored on the recipe.
-      const recipeNutrition: Record<string, {
-        calories: number; protein: number; fat: number; carbs: number;
-      } | null> = {};
+      const recipeNutrition: Record<
+        string,
+        {
+          calories: number;
+          protein: number;
+          fat: number;
+          carbs: number;
+        } | null
+      > = {};
       for (const [id, recipe] of Object.entries(sessionRecipes)) {
         if (recipe.nutritionValidated) {
           recipeNutrition[id] = {
@@ -353,23 +373,36 @@ export class MealPlanService {
 
       // Build meal plan items with mapped recipe IDs
       const skipped: string[] = [];
-      const mealPlanItemsData = (plan.days ?? []).flatMap((day) =>
-        day.meals.map((meal) => {
-          const dbRecipeId = recipeIdMap[meal.recipe_id];
-          if (!dbRecipeId) {
-            logger.warn({ sessionRecipeId: meal.recipe_id }, 'Recipe not found in context during finalization — skipping');
-            skipped.push(meal.recipe_id);
-            return null;
-          }
-          return {
-            recipeId: dbRecipeId,
-            sessionRecipeId: meal.recipe_id,
-            date: day.date,
-            mealSlot: meal.slot,
-            servingsPlanned: meal.servings,
-          };
-        }).flat()
-      ).filter(Boolean) as Array<{ recipeId: string; sessionRecipeId: string; date: string; mealSlot: string; servingsPlanned: number }>;
+      const mealPlanItemsData = (plan.days ?? [])
+        .flatMap((day) =>
+          day.meals
+            .map((meal) => {
+              const dbRecipeId = recipeIdMap[meal.recipe_id];
+              if (!dbRecipeId) {
+                logger.warn(
+                  { sessionRecipeId: meal.recipe_id },
+                  'Recipe not found in context during finalization — skipping',
+                );
+                skipped.push(meal.recipe_id);
+                return null;
+              }
+              return {
+                recipeId: dbRecipeId,
+                sessionRecipeId: meal.recipe_id,
+                date: day.date,
+                mealSlot: meal.slot,
+                servingsPlanned: meal.servings,
+              };
+            })
+            .flat(),
+        )
+        .filter(Boolean) as Array<{
+        recipeId: string;
+        sessionRecipeId: string;
+        date: string;
+        mealSlot: string;
+        servingsPlanned: number;
+      }>;
 
       // Refuse to create an empty plan when the LLM referenced unknown recipes.
       const plannedMealCount = (plan.days ?? []).reduce((n, d) => n + (d.meals?.length ?? 0), 0);
@@ -381,7 +414,10 @@ export class MealPlanService {
       }
 
       // Aggregate nutrition: per-day and total, scaled by servings planned.
-      const dayTotals: Record<string, { calories: number; protein: number; fat: number; carbs: number }> = {};
+      const dayTotals: Record<
+        string,
+        { calories: number; protein: number; fat: number; carbs: number }
+      > = {};
       const total = { calories: 0, protein: 0, fat: 0, carbs: 0 };
       for (const item of mealPlanItemsData) {
         const perServing = recipeNutrition[item.sessionRecipeId];

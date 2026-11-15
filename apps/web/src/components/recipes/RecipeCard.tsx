@@ -11,7 +11,13 @@ interface RecipeCardProps {
   onReject?: (id: string, reason?: string) => void;
 }
 
-export function RecipeCard({ recipe, onAddToPlan, onRemove, onValidate, onReject }: RecipeCardProps) {
+export function RecipeCard({
+  recipe,
+  onAddToPlan,
+  onRemove,
+  onValidate,
+  onReject,
+}: RecipeCardProps) {
   const [showRejectInput, setShowRejectInput] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const statusColor =
@@ -22,8 +28,10 @@ export function RecipeCard({ recipe, onAddToPlan, onRemove, onValidate, onReject
         : 'text-[var(--warning)]';
 
   const statusLabel =
-    recipe.status === 'validated' ? '✅ Validated'
-      : recipe.status === 'failed' ? '❌ Failed'
+    recipe.status === 'validated'
+      ? '✅ Validated'
+      : recipe.status === 'failed'
+        ? '❌ Failed'
         : '⏳ Pending';
 
   return (
@@ -126,10 +134,17 @@ export function RecipeCard({ recipe, onAddToPlan, onRemove, onValidate, onReject
                   className="text-xs px-2 py-1 border border-[var(--border)] rounded w-36 focus:outline-none focus:ring-1 focus:ring-[var(--primary)]"
                   autoFocus
                 />
-                <button type="submit" className="text-xs px-2 py-1 rounded bg-red-100 text-red-700 hover:bg-red-200">
+                <button
+                  type="submit"
+                  className="text-xs px-2 py-1 rounded bg-red-100 text-red-700 hover:bg-red-200"
+                >
                   Send
                 </button>
-                <button type="button" onClick={() => setShowRejectInput(false)} className="text-xs px-2 py-1 rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)]">
+                <button
+                  type="button"
+                  onClick={() => setShowRejectInput(false)}
+                  className="text-xs px-2 py-1 rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+                >
                   Cancel
                 </button>
               </form>

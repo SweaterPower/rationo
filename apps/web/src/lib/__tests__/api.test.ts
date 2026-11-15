@@ -132,7 +132,7 @@ describe('ApiClient', () => {
     const client = await getClient();
 
     const result = await client.listSessions();
-    expect((result.data as any[])).toHaveLength(2);
+    expect(result.data as any[]).toHaveLength(2);
   });
 
   it('getSession fetches a specific session', async () => {
@@ -205,7 +205,7 @@ describe('ApiClient', () => {
     const client = await getClient();
 
     const result = await client.searchRecipes({ query: 'pasta', cuisine: 'Italian' });
-    expect((result.data as any[])).toHaveLength(1);
+    expect(result.data as any[]).toHaveLength(1);
     expect((result.data as any)[0].title).toBe('Pasta');
   });
 
@@ -214,7 +214,7 @@ describe('ApiClient', () => {
     const client = await getClient();
 
     const result = await client.listMealPlans();
-    expect((result.data as any[])).toHaveLength(1);
+    expect(result.data as any[]).toHaveLength(1);
   });
 
   it('gets meal plan detail', async () => {
@@ -296,7 +296,8 @@ describe('ApiClient', () => {
   it('sendMessageStream reads SSE events', async () => {
     const encoder = new TextEncoder();
     const mockReader = {
-      read: vi.fn()
+      read: vi
+        .fn()
         .mockResolvedValueOnce({
           done: false,
           value: encoder.encode('data: {"type":"chunk","content":"Hello"}\n\n'),
@@ -342,7 +343,8 @@ describe('ApiClient', () => {
   it('sendMessageStream handles tool-call events', async () => {
     const encoder = new TextEncoder();
     const mockReader = {
-      read: vi.fn()
+      read: vi
+        .fn()
         .mockResolvedValueOnce({
           done: false,
           value: encoder.encode('data: {"type":"tool-call","tool":"search_recipes"}\n\n'),
@@ -383,7 +385,8 @@ describe('ApiClient', () => {
   it('sendMessageStream handles SSE error events', async () => {
     const encoder = new TextEncoder();
     const mockReader = {
-      read: vi.fn()
+      read: vi
+        .fn()
         .mockResolvedValueOnce({
           done: false,
           value: encoder.encode('data: {"type":"error","error":"LLM request failed"}\n\n'),

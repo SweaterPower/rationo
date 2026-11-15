@@ -21,7 +21,11 @@ export function LlmConfigPrompt({ onConfigured }: LlmConfigPromptProps) {
     setTestResult(null);
     setError(null);
 
-    const res = await api.testLlmConnection({ base_url: baseUrl, api_key: apiKey, model_name: modelName });
+    const res = await api.testLlmConnection({
+      base_url: baseUrl,
+      api_key: apiKey,
+      model_name: modelName,
+    });
     setTesting(false);
 
     if (res.success && res.data) {
@@ -40,7 +44,11 @@ export function LlmConfigPrompt({ onConfigured }: LlmConfigPromptProps) {
     setSaving(true);
     setError(null);
 
-    const res = await api.saveLlmConfig({ base_url: baseUrl, api_key: apiKey, model_name: modelName });
+    const res = await api.saveLlmConfig({
+      base_url: baseUrl,
+      api_key: apiKey,
+      model_name: modelName,
+    });
     setSaving(false);
 
     if (res.success) {
@@ -98,16 +106,14 @@ export function LlmConfigPrompt({ onConfigured }: LlmConfigPromptProps) {
           </div>
 
           {testResult && (
-            <div className={`text-sm p-3 rounded ${testResult.startsWith('✅') ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>
+            <div
+              className={`text-sm p-3 rounded ${testResult.startsWith('✅') ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}
+            >
               {testResult}
             </div>
           )}
 
-          {error && (
-            <div className="text-sm p-3 rounded bg-red-50 text-red-700">
-              {error}
-            </div>
-          )}
+          {error && <div className="text-sm p-3 rounded bg-red-50 text-red-700">{error}</div>}
 
           <div className="flex gap-3 pt-2">
             <button
@@ -130,7 +136,8 @@ export function LlmConfigPrompt({ onConfigured }: LlmConfigPromptProps) {
         <div className="mt-6 pt-4 border-t border-[var(--border)] text-xs text-[var(--muted-foreground)]">
           <p>Supported providers:</p>
           <p className="mt-1">
-            OpenAI, Azure OpenAI, Ollama, vLLM, Groq, Together AI, Fireworks, Perplexity, DeepSeek — any OpenAI-compatible API
+            OpenAI, Azure OpenAI, Ollama, vLLM, Groq, Together AI, Fireworks, Perplexity, DeepSeek —
+            any OpenAI-compatible API
           </p>
         </div>
       </div>
