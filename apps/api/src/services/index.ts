@@ -1,8 +1,27 @@
 import { getDb } from '@rationo/database';
-import { userProfiles, userLlmConfigs, chatSessions, recipes, mealPlans, mealPlanItems, chatMessages } from '@rationo/database';
+import { userProfiles, userLlmConfigs, chatSessions, recipes, mealPlans, mealPlanItems, chatMessages, users } from '@rationo/database';
 import { eq, desc } from 'drizzle-orm';
 import type { UserProfile, ParsedRecipe } from '@rationo/shared';
 import { logger } from '../middleware/logger.js';
+
+export class UserService {
+  /**
+   * Ensure a user row exists for the given id. Dev mode trusts the X-User-Id
+   * header and users are not created through sign-up, so a first request from
+   * an unknown id would otherwise violate the FK on every write.
+   */
+  async ensureUser(userId: string, email?: string): Promise<void> {
+    const db = getDb();
+    await db
+      .insert(users)
+      .values({
+        id: userId,
+        email: email ?? `user-${userId}@local.rationo`,
+        name: 'Local User',
+      })
+      .onConflictDoNothing();
+  }
+}
 
 export class UserProfileService {
   async getProfile(userId: string) {

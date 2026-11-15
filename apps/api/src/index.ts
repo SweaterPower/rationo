@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { serve } from '@hono/node-server';
 import { pinoLogger } from './middleware/logger.js';
 import { authMiddleware } from './middleware/auth.js';
+import { provisionUserMiddleware } from './middleware/provision-user.js';
 import { rateLimit } from './middleware/rate-limit.js';
 import { errorHandler } from './middleware/error.js';
 import { connectRedis } from './utils/cache.js';
@@ -35,6 +36,9 @@ app.get('/api/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISO
 
 // Auth-protected routes
 app.use('/api/*', authMiddleware);
+// Dev-only: make sure the X-User-Id user exists before it is referenced (FK safe)
+app.use('/api/*', provisionUserMiddleware);
+
 // Rate limiting for expensive routes (per authenticated user).
 app.use('/api/chat/*', rateLimit({ windowMs: 60_000, max: 60, keyPrefix: 'chat' }));
 app.use('/api/validation/*', rateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'validation' }));
