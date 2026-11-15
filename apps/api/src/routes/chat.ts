@@ -202,7 +202,10 @@ router.post('/sessions/:id/messages', zValidator('json', sendMessageSchema), asy
 
       // Handle client disconnect — stop streaming immediately
       const signal = c.req.raw.signal;
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        try { controller.close(); } catch { /* already closed */ }
+        return;
+      }
 
       // Abort the upstream LLM request when the client leaves, so we stop
       // generating (and paying for) tokens. Partial output is still persisted.
