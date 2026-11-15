@@ -2,8 +2,20 @@
 
 import { useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
 import { useAppStore } from '@/stores/app-store';
-import type { TentativeMealPlan, MealSlot, ParsedRecipe } from '@rationo/shared';
+import type { TentativeMealPlan, MealSlot, MealSlotEntry, ParsedRecipe } from '@rationo/shared';
 
 interface MealPlanTabProps {
   session: {
@@ -22,10 +34,100 @@ const SLOT_LABELS: Record<MealSlot, string> = {
   snack_2: 'Snack 2',
 };
 
+interface DragPreview {
+  label: string;
+  sub: string;
+}
+
+/** A single (date, slot) drop target. The meal inside it is draggable. */
+function MealCell({
+  slotKey,
+  meal,
+  recipe,
+  onContextMenu,
+}: {
+  slotKey: string;
+  meal?: MealSlotEntry;
+  recipe?: ParsedRecipe;
+  onContextMenu: (e: React.MouseEvent) => void;
+}) {
+  const { setNodeRef: setDropRef, isOver } = useDroppable({
+    id: slotKey,
+    data: { type: 'slot' },
+  });
+  const drag = useDraggable({
+    id: slotKey,
+    disabled: !meal,
+    data: {
+      type: 'meal',
+      label: recipe?.title ?? '',
+      sub: recipe ? `${recipe.calories * (meal?.servings ?? 1)} kcal` : '',
+    },
+  });
+
+  const setRefs = (node: HTMLElement | null) => {
+    setDropRef(node);
+    drag.setNodeRef(node);
+  };
+
+  return (
+    <td
+      ref={setRefs}
+      onContextMenu={onContextMenu}
+      className={`p-2 border border-[var(--border)] align-top text-xs min-h-[60px] transition-colors ${
+        isOver ? 'bg-blue-50 ring-2 ring-blue-300' : 'hover:bg-[var(--muted)]'
+      }`}
+    >
+      {recipe ? (
+        <div
+          {...drag.listeners}
+          {...drag.attributes}
+          className={drag.isDragging ? 'opacity-40' : 'cursor-grab active:cursor-grabbing touch-none'}
+        >
+          <p className="font-medium truncate" title={recipe.title}>
+            {recipe.title}
+          </p>
+          <p className="text-[var(--muted-foreground)] mt-1">
+            {recipe.calories * (meal?.servings ?? 1)} kcal · {meal?.servings ?? 1} svg
+          </p>
+          <p className="text-[10px] text-[var(--muted-foreground)]">
+            P: {parseFloat(recipe.protein ?? '0').toFixed(1)}g · F:{' '}
+            {parseFloat(recipe.fat ?? '0').toFixed(1)}g · C:{' '}
+            {parseFloat(recipe.carbs ?? '0').toFixed(1)}g
+          </p>
+        </div>
+      ) : (
+        <span className="text-[var(--muted-foreground)]">—</span>
+      )}
+    </td>
+  );
+}
+
+/** An available recipe that can be dragged onto a slot. */
+function RecipeChip({ recipe }: { recipe: ParsedRecipe }) {
+  const drag = useDraggable({
+    id: `available-${recipe.id}`,
+    data: { type: 'available', label: recipe.title, sub: 'recipe' },
+  });
+
+  return (
+    <div
+      ref={drag.setNodeRef}
+      {...drag.listeners}
+      {...drag.attributes}
+      className={`px-3 py-1.5 border border-[var(--border)] rounded text-xs touch-none ${
+        drag.isDragging ? 'opacity-40' : 'cursor-grab hover:bg-[var(--muted)] active:cursor-grabbing'
+      }`}
+    >
+      {recipe.title}
+    </div>
+  );
+}
+
 export function MealPlanTab({ session }: MealPlanTabProps) {
   const router = useRouter();
   const { moveMeal, removeMealFromSlot, duplicateMeal, finalizePlan, loading } = useAppStore();
-  const [dragOver, setDragOver] = useState<string | null>(null);
+  const [activeDrag, setActiveDrag] = useState<DragPreview | null>(null);
   const [showFinalizeDialog, setShowFinalizeDialog] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
@@ -34,6 +136,12 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
     date: string;
     slot: string;
   } | null>(null);
+
+  const sensors = useSensors(
+    // A small distance threshold keeps clicks (and right-clicks) from starting a drag.
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor),
+  );
 
   const context = session.context;
   const plan: TentativeMealPlan | null = context?.appliedPlan ?? context?.tentativePlan;
@@ -48,31 +156,23 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
   };
 
   // ── Drag & Drop handlers ──
-  const handleDragStart = useCallback((e: React.DragEvent, slotKey: string) => {
-    e.dataTransfer.setData('text/plain', slotKey);
-    e.dataTransfer.effectAllowed = 'move';
+  const handleDragStart = useCallback((event: DragStartEvent) => {
+    const data = event.active.data.current as Partial<DragPreview> | undefined;
+    setActiveDrag({ label: data?.label ?? '', sub: data?.sub ?? '' });
   }, []);
 
-  const handleDrop = useCallback(
-    (e: React.DragEvent, targetSlotKey: string) => {
-      e.preventDefault();
-      setDragOver(null);
-      const sourceKey = e.dataTransfer.getData('text/plain');
-      if (sourceKey === targetSlotKey) return;
-      moveMeal(sourceKey, targetSlotKey);
+  const handleDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      setActiveDrag(null);
+      const { active, over } = event;
+      if (!over) return;
+      const sourceKey = String(active.id);
+      const targetKey = String(over.id);
+      if (sourceKey === targetKey) return;
+      moveMeal(sourceKey, targetKey);
     },
     [moveMeal],
   );
-
-  const handleDragOver = useCallback((e: React.DragEvent, slotKey: string) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    setDragOver(slotKey);
-  }, []);
-
-  const handleDragLeave = useCallback(() => {
-    setDragOver(null);
-  }, []);
 
   // ── Context menu handlers ──
   const handleContextMenu = useCallback(
@@ -133,7 +233,12 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
           </p>
         </div>
       ) : (
-        <>
+        <DndContext
+          sensors={sensors}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setActiveDrag(null)}
+        >
           {/* Calendar grid */}
           <div className="overflow-x-auto">
             <table className="w-full border-collapse">
@@ -165,45 +270,14 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
                     {dates.map((date) => {
                       const meal = getMealForSlot(date, slot);
                       const slotKey = `${date}-${slot}`;
-                      const recipe = meal ? recipes[meal.recipe_id] : undefined;
-
                       return (
-                        <td
+                        <MealCell
                           key={slotKey}
-                          draggable={!!meal}
-                          onDragStart={(e) => handleDragStart(e, slotKey)}
-                          onDrop={(e) => handleDrop(e, slotKey)}
-                          onDragOver={(e) => handleDragOver(e, slotKey)}
-                          onDragLeave={handleDragLeave}
+                          slotKey={slotKey}
+                          meal={meal}
+                          recipe={meal ? recipes[meal.recipe_id] : undefined}
                           onContextMenu={(e) => handleContextMenu(e, date, slot)}
-                          className={`p-2 border border-[var(--border)] align-top text-xs min-h-[60px] cursor-default transition-colors ${
-                            dragOver === slotKey
-                              ? 'bg-blue-50 ring-2 ring-blue-300'
-                              : 'hover:bg-[var(--muted)]'
-                          } ${meal ? 'cursor-grab active:cursor-grabbing' : ''}`}
-                        >
-                          {recipe ? (
-                            <div>
-                              <p className="font-medium truncate" title={recipe.title}>
-                                {recipe.title}
-                              </p>
-                              <p className="text-[var(--muted-foreground)] mt-1">
-                                {recipe.calories * (meal?.servings ?? 1)} kcal · {meal?.servings ?? 1} svg
-                              </p>
-                              <p className="text-[10px] text-[var(--muted-foreground)]">
-                                P: {parseFloat(recipe.protein ?? '0').toFixed(1)}g · F: {parseFloat(recipe.fat ?? '0').toFixed(1)}g · C: {parseFloat(recipe.carbs ?? '0').toFixed(1)}g
-                              </p>
-                            </div>
-                          ) : (
-                            <span
-                              className="text-[var(--muted-foreground)] cursor-pointer"
-                              onDragOver={(e) => handleDragOver(e, slotKey)}
-                              onDrop={(e) => handleDrop(e, slotKey)}
-                            >
-                              —
-                            </span>
-                          )}
-                        </td>
+                        />
                       );
                     })}
                   </tr>
@@ -221,9 +295,12 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
                         className="p-2 border border-[var(--border)] bg-[var(--muted)] text-xs text-center"
                       >
                         <div className="space-y-0.5">
-                          <p><span className="font-medium">{Math.round(totals.calories)}</span> kcal</p>
+                          <p>
+                            <span className="font-medium">{Math.round(totals.calories)}</span> kcal
+                          </p>
                           <p className="text-[10px] text-[var(--muted-foreground)]">
-                            P: {Math.round(totals.protein)}g · F: {Math.round(totals.fat)}g · C: {Math.round(totals.carbs)}g
+                            P: {Math.round(totals.protein)}g · F: {Math.round(totals.fat)}g · C:{' '}
+                            {Math.round(totals.carbs)}g
                           </p>
                         </div>
                       </td>
@@ -238,36 +315,40 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
           <div className="mt-6">
             <h3 className="text-sm font-semibold mb-2">Available Recipes</h3>
             {availableRecipes.length === 0 ? (
-              <p className="text-xs text-[var(--muted-foreground)]">
-                All recipes are in the plan
-              </p>
+              <p className="text-xs text-[var(--muted-foreground)]">All recipes are in the plan</p>
             ) : (
               <div className="flex flex-wrap gap-2">
                 {availableRecipes.map((recipe) => (
-                  <div
-                    key={recipe.id}
-                    draggable
-                    onDragStart={(e) => handleDragStart(e, `available-${recipe.id}`)}
-                    className="px-3 py-1.5 border border-[var(--border)] rounded text-xs cursor-grab hover:bg-[var(--muted)] active:cursor-grabbing"
-                  >
-                    {recipe.title}
-                  </div>
+                  <RecipeChip key={recipe.id} recipe={recipe} />
                 ))}
               </div>
             )}
           </div>
 
-          {/* Actions */}
-          <div className="mt-6 flex gap-2">
-            <button
-              onClick={() => setShowFinalizeDialog(true)}
-              disabled={loading}
-              className="px-4 py-2 bg-[var(--success)] text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50"
-            >
-              {loading ? 'Finalizing...' : 'Finalize Plan'}
-            </button>
-          </div>
-        </>
+          <DragOverlay>
+            {activeDrag ? (
+              <div className="px-3 py-1.5 bg-white border border-[var(--border)] rounded shadow text-xs">
+                <div className="font-medium">{activeDrag.label}</div>
+                {activeDrag.sub && (
+                  <div className="text-[10px] text-[var(--muted-foreground)]">{activeDrag.sub}</div>
+                )}
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      )}
+
+      {/* Actions */}
+      {plan && (
+        <div className="mt-6 flex gap-2">
+          <button
+            onClick={() => setShowFinalizeDialog(true)}
+            disabled={loading}
+            className="px-4 py-2 bg-[var(--success)] text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50"
+          >
+            {loading ? 'Finalizing...' : 'Finalize Plan'}
+          </button>
+        </div>
       )}
 
       {/* Context menu */}
@@ -297,12 +378,10 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
           <button
             className="w-full text-left px-3 py-1.5 text-sm hover:bg-[var(--muted)]"
             onClick={() => {
-              // Replace: swap the meal to the next empty slot in the same day
+              // Move the meal to the next empty slot in the same day
               const day = plan?.days.find((d) => d.date === contextMenu.date);
               if (day) {
-                const nextEmpty = SLOT_ORDER.find(
-                  (s) => !day.meals.find((m) => m.slot === s),
-                );
+                const nextEmpty = SLOT_ORDER.find((s) => !day.meals.find((m) => m.slot === s));
                 if (nextEmpty) {
                   moveMeal(
                     `${contextMenu.date}-${contextMenu.slot}`,
@@ -320,12 +399,19 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
 
       {/* Finalization confirmation dialog */}
       {showFinalizeDialog && (
-        <div className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center" onClick={() => setShowFinalizeDialog(false)}>
-          <div className="bg-white rounded-xl shadow-xl p-6 max-w-md w-full mx-4" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center"
+          onClick={() => setShowFinalizeDialog(false)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl p-6 max-w-md w-full mx-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 className="text-lg font-semibold mb-2">Finalize Meal Plan?</h3>
             <p className="text-sm text-[var(--muted-foreground)] mb-4">
-              This will save your meal plan permanently and archive the chat session.
-              You will still be able to view the plan from the Meal Plans page.
+              This will save your meal plan permanently and archive the chat session. Pending
+              recipes will be nutritionally validated first. You will still be able to view the plan
+              from the Meal Plans page.
             </p>
             <div className="flex gap-3 justify-end">
               <button
