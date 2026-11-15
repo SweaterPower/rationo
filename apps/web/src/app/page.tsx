@@ -8,6 +8,7 @@ import { RecipeListTab } from '@/components/recipes/RecipeListTab';
 import { MealPlanTab } from '@/components/meal-plan/MealPlanTab';
 import { SessionList } from '@/components/chat/SessionList';
 import { LlmConfigPrompt } from '@/components/settings/LlmConfigPrompt';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 
 type Tab = 'chat' | 'recipes' | 'meal-plan';
 
@@ -18,12 +19,14 @@ export default function HomePage() {
     hasLlmConfig,
     loading,
     error,
+    notice,
     loadSessions,
     createSession,
     loadSession,
     setActiveSession,
     setHasLlmConfig,
     setError,
+    setNotice,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<Tab>('chat');
@@ -39,6 +42,13 @@ export default function HomePage() {
     check();
     loadSessions();
   }, []);
+
+  // Auto-dismiss transient notices (toast-like behavior).
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(timer);
+  }, [notice, setNotice]);
 
   const session = sessions.find((s) => s.id === activeSessionId);
   const tabState = session?.tabState;
@@ -132,6 +142,16 @@ export default function HomePage() {
           </div>
         )}
 
+        {/* Notice banner */}
+        {notice && (
+          <div className="bg-blue-50 border-b border-blue-200 px-6 py-2 text-sm text-blue-700 flex justify-between">
+            <span>{notice}</span>
+            <button onClick={() => setNotice(null)} className="font-medium hover:underline">
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Tab Content */}
         <div className="flex-1 overflow-hidden">
           {!session ? (
@@ -142,11 +162,11 @@ export default function HomePage() {
               </div>
             </div>
           ) : (
-            <>
+            <ErrorBoundary>
               {activeTab === 'chat' && <ChatTab session={session} />}
               {activeTab === 'recipes' && <RecipeListTab session={session} />}
               {activeTab === 'meal-plan' && <MealPlanTab session={session} />}
-            </>
+            </ErrorBoundary>
           )}
         </div>
       </div>
