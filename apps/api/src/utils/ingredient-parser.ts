@@ -194,7 +194,7 @@ export function quantityToGrams(parsed: ParsedIngredient): number | null {
  */
 export function normalizeForSearch(parsed: ParsedIngredient): string {
   // Remove common descriptors that confuse USDA search
-  let name = parsed.ingredient
+  const name = parsed.ingredient
     .replace(/,?\s*(optional|to taste|fresh|dried|cooked|raw|chopped|diced|minced|sliced|peeled|whole|ground|powdered|organic)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
