@@ -32,8 +32,8 @@ export default function HomePage() {
   // Check LLM config on mount
   useEffect(() => {
     async function check() {
-      const res = await api.getLlmConfig();
-      setHasLlmConfig(res.data != null);
+      const res = await api.getLlmStatus();
+      setHasLlmConfig(Boolean((res.data as any)?.configured));
       setCheckingLlm(false);
     }
     check();

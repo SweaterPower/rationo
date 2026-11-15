@@ -35,6 +35,24 @@ router.get('/config', async (c) => {
   });
 });
 
+// GET /api/llm/status
+// Reports whether an LLM is usable at all — either the user's stored config or
+// the LLM_DEFAULT_* env fallback. Used by the web shell to decide whether to
+// show the "configure your LLM" prompt.
+router.get('/status', async (c) => {
+  const userId = c.get('userId') as string;
+  const userConfig = await configService.getConfig(userId);
+  const resolved = await providerService.getConfig(userId);
+
+  return c.json({
+    success: true,
+    data: {
+      configured: Boolean(resolved),
+      source: userConfig ? 'user' : resolved ? 'env' : null,
+    },
+  });
+});
+
 // PUT /api/llm/config
 router.put('/config', zValidator('json', llmConfigSchema), async (c) => {
   const userId = c.get('userId') as string;

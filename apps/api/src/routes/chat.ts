@@ -22,9 +22,11 @@ router.post('/sessions', zValidator('json', createSessionSchema), async (c) => {
   const userId = c.get('userId') as string;
   const data = c.req.valid('json');
 
-  // Get user's LLM config
+  // Get user's LLM config (a user-stored config OR the LLM_DEFAULT_* env fallback).
+  // The env fallback has no DB id, so only require a resolvable config here —
+  // llmConfigId is nullable in the session table.
   const llmConfig = await providerService.getConfig(userId);
-  if (!llmConfig?.id) {
+  if (!llmConfig) {
     throw new HTTPException(400, {
       message: 'No LLM provider configured. Please configure your LLM settings first.',
     });

@@ -68,6 +68,10 @@ export class ApiClient {
     return this.request('POST', '/llm/test', data);
   }
 
+  async getLlmStatus() {
+    return this.request('GET', '/llm/status');
+  }
+
   // Chat Sessions
   async createSession(data?: { plan_start_date?: string; plan_end_date?: string }) {
     return this.request('POST', '/chat/sessions', data ?? {});
