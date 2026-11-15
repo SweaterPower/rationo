@@ -113,6 +113,8 @@ export class ApiClient {
       onChunk: (chunk: string) => void;
       onDone: (fullText: string) => void;
       onError: (error: string) => void;
+      /** Optional: notified when the model invokes a tool (e.g. search_recipes). */
+      onToolCall?: (tool: string) => void;
     },
   ): Promise<void> {
     const headers: Record<string, string> = {
@@ -168,8 +170,9 @@ export class ApiClient {
                 fullText += event.content;
                 callbacks.onChunk(event.content);
               } else if (event.type === 'tool-call') {
-                // Tool was called — optionally notify
-                callbacks.onChunk(`\n[Searching for recipes...]\n`);
+                // Report tool activity through a dedicated callback so it never
+                // gets mixed into the streamed assistant text.
+                callbacks.onToolCall?.(event.tool);
               } else if (event.type === 'tool-result') {
                 // Tool result received
               } else if (event.type === 'done') {

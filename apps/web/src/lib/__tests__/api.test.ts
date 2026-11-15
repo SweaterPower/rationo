@@ -365,15 +365,18 @@ describe('ApiClient', () => {
     const onChunk = vi.fn();
     const onDone = vi.fn();
     const onError = vi.fn();
+    const onToolCall = vi.fn();
 
     await client.sendMessageStream('session-1', 'Find recipes', {
       onChunk,
       onDone,
       onError,
+      onToolCall,
     });
 
-    // Tool call should output a status message
-    expect(onChunk).toHaveBeenCalledWith('\n[Searching for recipes...]\n');
+    // Tool activity is reported via onToolCall and must NOT pollute the text stream.
+    expect(onToolCall).toHaveBeenCalledWith('search_recipes');
+    expect(onChunk).not.toHaveBeenCalled();
     expect(onDone).toHaveBeenCalled();
   });
 
