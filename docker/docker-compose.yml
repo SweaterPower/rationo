@@ -60,6 +60,8 @@ services:
       - ..:/app
       # Preserve container-installed node_modules; host changes don't shadow them
       - /app/node_modules
+      - api_node_modules:/app/apps/api/node_modules
+      - web_node_modules:/app/apps/web/node_modules
     depends_on:
       postgres:
         condition: service_healthy
@@ -83,6 +85,8 @@ services:
     volumes:
       - ..:/app
       - /app/node_modules
+      - api_node_modules:/app/apps/api/node_modules
+      - web_node_modules:/app/apps/web/node_modules
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,11 +107,16 @@ services:
       DATABASE_URL: postgres://rationo:rationo_pass@postgres:5432/rationo
       REDIS_URL: redis://redis:6379
       NEXT_PUBLIC_API_URL: http://localhost:3001/api
+      # PORT is set in .env for the API (3001) — Next.js must not pick it up,
+      # otherwise the web server binds to 3001 instead of 3000.
+      PORT: '3000'
     env_file:
       - ../.env
     volumes:
       - ..:/app
       - /app/node_modules
+      - api_node_modules:/app/apps/api/node_modules
+      - web_node_modules:/app/apps/web/node_modules
       - next_cache:/app/apps/web/.next
     depends_on:
       - api
@@ -118,3 +127,10 @@ services:
 volumes:
   pgdata:
   next_cache:
+  # Workspace-local node_modules. npm hoists most deps to the root, but some
+  # packages (e.g. @ai-sdk/openai) stay nested in apps/*/node_modules because of
+  # version conflicts. The bind mount of the repo over /app hides them, so each
+  # directory gets its own volume seeded from the image.
+  # After changing dependencies: docker compose down -v && docker compose up -d
+  api_node_modules:
+  web_node_modules:

@@ -12,6 +12,9 @@ RUN npm ci --include-workspace-root
 
 # Dev: source code is mounted at runtime via volume.
 # node_modules preserved from image via anonymous volume (configured in compose.yaml).
+# The workspace-local node_modules dirs (apps/*/node_modules) must also exist in
+# the image — the bind mount of the repo over /app would otherwise hide them,
+# and anonymous volumes only seed themselves from the image on first creation.
 EXPOSE 3000 3001
 
 CMD ["sh"]
