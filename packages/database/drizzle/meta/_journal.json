@@ -22,6 +22,13 @@
       "when": 1787409322321,
       "tag": "0002_dashing_nomad",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794852351933,
+      "tag": "0003_bored_sleepwalker",
+      "breakpoints": true
     }
   ]
 }

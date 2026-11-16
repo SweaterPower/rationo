@@ -1,0 +1,467 @@
+/**
+ * Planner service — the non-AI path to a meal plan.
+ *
+ * Everything here works without an LLM: the user creates recipes by hand or
+ * imports them, builds a plan by placing recipes into (date, slot) cells, and
+ * gets a shopping list derived from the plan.
+ *
+ * This module deliberately owns its own queries instead of going through
+ * `MealPlanService` (which is chat-finalization oriented) so the two flows can
+ * evolve independently. Both write to the same `meal_plans` / `meal_plan_items`
+ * tables, so a chat-produced plan is visible in the planner and vice versa.
+ */
+
+import { getDb, recipes, mealPlans, mealPlanItems, shoppingListItems } from '@rationo/database';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { buildShoppingList, shoppingLineKey } from './shopping-list.js';
+
+export interface RecipeInput {
+  title: string;
+  servings?: number | null;
+  prepTimeMinutes?: number | null;
+  cookTimeMinutes?: number | null;
+  ingredients?: string[];
+  instructions?: string[];
+  cuisine?: string[];
+  dietLabels?: string[];
+  nutritionClaimed?: Record<string, unknown> | null;
+  sourceUrl?: string | null;
+  imageUrl?: string | null;
+}
+
+export interface PlanItemInput {
+  recipeId: string;
+  date: string;
+  mealSlot: string;
+  servingsPlanned?: number;
+  notes?: string | null;
+}
+
+export class PlannerError extends Error {
+  constructor(
+    message: string,
+    readonly status: number = 400,
+  ) {
+    super(message);
+    this.name = 'PlannerError';
+  }
+}
+
+export class PlannerService {
+  // ── Recipes ──────────────────────────────────────────────────────────────
+
+  async listRecipes(userId: string) {
+    const db = getDb();
+    return db.select().from(recipes).where(eq(recipes.userId, userId)).orderBy(asc(recipes.title));
+  }
+
+  async getRecipe(userId: string, recipeId: string) {
+    const db = getDb();
+    const [row] = await db
+      .select()
+      .from(recipes)
+      .where(and(eq(recipes.id, recipeId), eq(recipes.userId, userId)));
+    return row ?? null;
+  }
+
+  async createRecipe(userId: string, input: RecipeInput) {
+    if (!input.title?.trim()) throw new PlannerError('Recipe title is required');
+    const db = getDb();
+    const [row] = await db
+      .insert(recipes)
+      .values({
+        userId,
+        title: input.title.trim(),
+        sourceType: 'manual',
+        sourceUrl: input.sourceUrl ?? null,
+        imageUrl: input.imageUrl ?? null,
+        servings: input.servings ?? null,
+        prepTimeMinutes: input.prepTimeMinutes ?? null,
+        cookTimeMinutes: input.cookTimeMinutes ?? null,
+        ingredients: input.ingredients ?? [],
+        instructions: input.instructions ?? [],
+        cuisine: input.cuisine ?? [],
+        dietLabels: input.dietLabels ?? [],
+        nutritionClaimed: input.nutritionClaimed ?? null,
+        isLlmGenerated: false,
+      })
+      .returning();
+    return row!;
+  }
+
+  async updateRecipe(userId: string, recipeId: string, input: Partial<RecipeInput>) {
+    const existing = await this.getRecipe(userId, recipeId);
+    if (!existing) throw new PlannerError('Recipe not found', 404);
+
+    const patch: Record<string, unknown> = {};
+    if (input.title !== undefined) patch.title = input.title.trim();
+    if (input.servings !== undefined) patch.servings = input.servings;
+    if (input.prepTimeMinutes !== undefined) patch.prepTimeMinutes = input.prepTimeMinutes;
+    if (input.cookTimeMinutes !== undefined) patch.cookTimeMinutes = input.cookTimeMinutes;
+    if (input.ingredients !== undefined) patch.ingredients = input.ingredients;
+    if (input.instructions !== undefined) patch.instructions = input.instructions;
+    if (input.cuisine !== undefined) patch.cuisine = input.cuisine;
+    if (input.dietLabels !== undefined) patch.dietLabels = input.dietLabels;
+    if (input.nutritionClaimed !== undefined) patch.nutritionClaimed = input.nutritionClaimed;
+    if (input.sourceUrl !== undefined) patch.sourceUrl = input.sourceUrl;
+    if (input.imageUrl !== undefined) patch.imageUrl = input.imageUrl;
+
+    if (Object.keys(patch).length === 0) return existing;
+
+    const db = getDb();
+    const [row] = await db
+      .update(recipes)
+      .set(patch)
+      .where(and(eq(recipes.id, recipeId), eq(recipes.userId, userId)))
+      .returning();
+    return row!;
+  }
+
+  async deleteRecipe(userId: string, recipeId: string) {
+    // Refuse to delete a recipe that is referenced by a plan — the user should
+    // remove the plan item first, otherwise the plan silently loses a meal.
+    const db = getDb();
+    const [used] = await db
+      .select({ id: mealPlanItems.id })
+      .from(mealPlanItems)
+      .innerJoin(mealPlans, eq(mealPlans.id, mealPlanItems.mealPlanId))
+      .where(and(eq(mealPlanItems.recipeId, recipeId), eq(mealPlans.userId, userId)))
+      .limit(1);
+
+    if (used) {
+      throw new PlannerError('Recipe is used in a meal plan. Remove it from plans first.', 409);
+    }
+
+    const [row] = await db
+      .delete(recipes)
+      .where(and(eq(recipes.id, recipeId), eq(recipes.userId, userId)))
+      .returning({ id: recipes.id });
+    if (!row) throw new PlannerError('Recipe not found', 404);
+    return row;
+  }
+
+  // ── Plans ────────────────────────────────────────────────────────────────
+
+  async listPlans(userId: string) {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(mealPlans)
+      .where(eq(mealPlans.userId, userId))
+      .orderBy(sql`${mealPlans.startDate} desc`);
+
+    if (rows.length === 0) return [];
+
+    const counts = await db
+      .select({
+        mealPlanId: mealPlanItems.mealPlanId,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(mealPlanItems)
+      .where(
+        inArray(
+          mealPlanItems.mealPlanId,
+          rows.map((r) => r.id),
+        ),
+      )
+      .groupBy(mealPlanItems.mealPlanId);
+
+    const byPlan = new Map(counts.map((c) => [c.mealPlanId, c.count]));
+    return rows.map((r) => ({ ...r, itemCount: byPlan.get(r.id) ?? 0 }));
+  }
+
+  async getPlan(userId: string, planId: string) {
+    const db = getDb();
+    const [plan] = await db
+      .select()
+      .from(mealPlans)
+      .where(and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId)));
+    if (!plan) return null;
+
+    const items = await db
+      .select()
+      .from(mealPlanItems)
+      .where(eq(mealPlanItems.mealPlanId, planId))
+      .orderBy(asc(mealPlanItems.date), asc(mealPlanItems.mealSlot));
+
+    return { ...plan, items };
+  }
+
+  async createPlan(
+    userId: string,
+    input: { title?: string | null; startDate: string; endDate: string },
+  ) {
+    if (!input.startDate || !input.endDate) {
+      throw new PlannerError('startDate and endDate are required');
+    }
+    if (input.endDate < input.startDate) {
+      throw new PlannerError('endDate must not be before startDate');
+    }
+
+    const db = getDb();
+    const [row] = await db
+      .insert(mealPlans)
+      .values({
+        userId,
+        chatSessionId: null,
+        title: input.title?.trim() || null,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        status: 'active',
+      })
+      .returning();
+    return row!;
+  }
+
+  async updatePlan(
+    userId: string,
+    planId: string,
+    patch: { title?: string | null; startDate?: string; endDate?: string; status?: string },
+  ) {
+    const plan = await this.getPlan(userId, planId);
+    if (!plan) throw new PlannerError('Meal plan not found', 404);
+
+    const set: Record<string, unknown> = { updatedAt: new Date() };
+    if (patch.title !== undefined) set.title = patch.title?.trim() || null;
+    if (patch.startDate !== undefined) set.startDate = patch.startDate;
+    if (patch.endDate !== undefined) set.endDate = patch.endDate;
+    if (patch.status !== undefined) set.status = patch.status;
+
+    const nextStart = (set.startDate as string) ?? plan.startDate;
+    const nextEnd = (set.endDate as string) ?? plan.endDate;
+    if (nextEnd < nextStart) throw new PlannerError('endDate must not be before startDate');
+
+    // Drop items that fall outside the new range — otherwise a shrunk plan
+    // keeps invisible meals that still show up in the shopping list.
+    if (patch.startDate !== undefined || patch.endDate !== undefined) {
+      await getDb()
+        .delete(mealPlanItems)
+        .where(
+          and(
+            eq(mealPlanItems.mealPlanId, planId),
+            sql`(${mealPlanItems.date} < ${nextStart} OR ${mealPlanItems.date} > ${nextEnd})`,
+          ),
+        );
+    }
+
+    const [row] = await getDb()
+      .update(mealPlans)
+      .set(set)
+      .where(and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId)))
+      .returning();
+    return row!;
+  }
+
+  async deletePlan(userId: string, planId: string) {
+    const db = getDb();
+    const [row] = await db
+      .delete(mealPlans)
+      .where(and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId)))
+      .returning({ id: mealPlans.id });
+    if (!row) throw new PlannerError('Meal plan not found', 404);
+    return row;
+  }
+
+  // ── Plan items ───────────────────────────────────────────────────────────
+
+  private async assertPlanOwnership(userId: string, planId: string) {
+    const plan = await this.getPlan(userId, planId);
+    if (!plan) throw new PlannerError('Meal plan not found', 404);
+    return plan;
+  }
+
+  private async assertRecipeOwnership(userId: string, recipeId: string) {
+    const recipe = await this.getRecipe(userId, recipeId);
+    if (!recipe) throw new PlannerError('Recipe not found', 404);
+    return recipe;
+  }
+
+  async addItem(userId: string, planId: string, input: PlanItemInput) {
+    const plan = await this.assertPlanOwnership(userId, planId);
+    await this.assertRecipeOwnership(userId, input.recipeId);
+
+    if (input.date < plan.startDate || input.date > plan.endDate) {
+      throw new PlannerError('Date is outside the plan range');
+    }
+
+    const db = getDb();
+    const [row] = await db
+      .insert(mealPlanItems)
+      .values({
+        mealPlanId: planId,
+        recipeId: input.recipeId,
+        date: input.date,
+        mealSlot: input.mealSlot,
+        servingsPlanned: input.servingsPlanned ?? 1,
+        notes: input.notes ?? null,
+      })
+      .returning();
+    return row!;
+  }
+
+  async updateItem(
+    userId: string,
+    planId: string,
+    itemId: string,
+    patch: { date?: string; mealSlot?: string; servingsPlanned?: number; notes?: string | null },
+  ) {
+    const plan = await this.assertPlanOwnership(userId, planId);
+
+    if (patch.date !== undefined && (patch.date < plan.startDate || patch.date > plan.endDate)) {
+      throw new PlannerError('Date is outside the plan range');
+    }
+
+    const set: Record<string, unknown> = {};
+    if (patch.date !== undefined) set.date = patch.date;
+    if (patch.mealSlot !== undefined) set.mealSlot = patch.mealSlot;
+    if (patch.servingsPlanned !== undefined) set.servingsPlanned = patch.servingsPlanned;
+    if (patch.notes !== undefined) set.notes = patch.notes;
+    if (Object.keys(set).length === 0) throw new PlannerError('Nothing to update');
+
+    const db = getDb();
+    const [row] = await db
+      .update(mealPlanItems)
+      .set(set)
+      .where(and(eq(mealPlanItems.id, itemId), eq(mealPlanItems.mealPlanId, planId)))
+      .returning();
+    if (!row) throw new PlannerError('Plan item not found', 404);
+    return row;
+  }
+
+  async deleteItem(userId: string, planId: string, itemId: string) {
+    await this.assertPlanOwnership(userId, planId);
+    const db = getDb();
+    const [row] = await db
+      .delete(mealPlanItems)
+      .where(and(eq(mealPlanItems.id, itemId), eq(mealPlanItems.mealPlanId, planId)))
+      .returning({ id: mealPlanItems.id });
+    if (!row) throw new PlannerError('Plan item not found', 404);
+    return row;
+  }
+
+  // ── Shopping list ────────────────────────────────────────────────────────
+
+  async getShoppingList(userId: string, planId: string) {
+    const plan = await this.assertPlanOwnership(userId, planId);
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(shoppingListItems)
+      .where(eq(shoppingListItems.mealPlanId, planId))
+      .orderBy(asc(shoppingListItems.sortOrder), asc(shoppingListItems.name));
+    return { planId: plan.id, items: rows };
+  }
+
+  /**
+   * Rebuild the shopping list from the plan's current items.
+   *
+   * Regeneration is idempotent-ish: the `checked` flag survives for lines whose
+   * (normalized name, unit) key still exists, so a user who ticked off "milk"
+   * does not lose that when they add one more dinner.
+   */
+  async regenerateShoppingList(userId: string, planId: string) {
+    await this.assertPlanOwnership(userId, planId);
+    const db = getDb();
+
+    const rows = await db
+      .select({
+        servingsPlanned: mealPlanItems.servingsPlanned,
+        title: recipes.title,
+        servings: recipes.servings,
+        ingredients: recipes.ingredients,
+      })
+      .from(mealPlanItems)
+      .innerJoin(recipes, eq(recipes.id, mealPlanItems.recipeId))
+      .where(eq(mealPlanItems.mealPlanId, planId));
+
+    const lines = buildShoppingList(
+      rows.map((r) => ({
+        title: r.title,
+        servings: r.servings ?? null,
+        ingredients: (r.ingredients as string[] | null) ?? [],
+        servingsPlanned: r.servingsPlanned ?? 1,
+      })),
+    );
+
+    // Preserve checked state across regeneration.
+    const existing = await db
+      .select()
+      .from(shoppingListItems)
+      .where(eq(shoppingListItems.mealPlanId, planId));
+    const checkedKeys = new Set(
+      existing.filter((e) => e.checked).map((e) => shoppingLineKey(e.name, e.unit)),
+    );
+
+    await db.delete(shoppingListItems).where(eq(shoppingListItems.mealPlanId, planId));
+
+    if (lines.length > 0) {
+      await db.insert(shoppingListItems).values(
+        lines.map((line, index) => ({
+          mealPlanId: planId,
+          name: line.name,
+          quantity: line.quantity === null ? null : String(line.quantity),
+          unit: line.unit,
+          category: line.category,
+          checked: checkedKeys.has(shoppingLineKey(line.name, line.unit)),
+          sortOrder: index,
+        })),
+      );
+    }
+
+    return this.getShoppingList(userId, planId);
+  }
+
+  async setShoppingItemChecked(userId: string, planId: string, itemId: string, checked: boolean) {
+    await this.assertPlanOwnership(userId, planId);
+    const db = getDb();
+    const [row] = await db
+      .update(shoppingListItems)
+      .set({ checked })
+      .where(and(eq(shoppingListItems.id, itemId), eq(shoppingListItems.mealPlanId, planId)))
+      .returning();
+    if (!row) throw new PlannerError('Shopping list item not found', 404);
+    return row;
+  }
+
+  async addShoppingItem(
+    userId: string,
+    planId: string,
+    input: { name: string; quantity?: number | null; unit?: string | null; category?: string },
+  ) {
+    await this.assertPlanOwnership(userId, planId);
+    if (!input.name?.trim()) throw new PlannerError('Item name is required');
+
+    const db = getDb();
+    const [orderRow] = await db
+      .select({ maxOrder: sql<number>`coalesce(max(${shoppingListItems.sortOrder}), 0)::int` })
+      .from(shoppingListItems)
+      .where(eq(shoppingListItems.mealPlanId, planId));
+    const maxOrder = orderRow?.maxOrder ?? 0;
+
+    const [row] = await db
+      .insert(shoppingListItems)
+      .values({
+        mealPlanId: planId,
+        name: input.name.trim(),
+        quantity:
+          input.quantity === null || input.quantity === undefined ? null : String(input.quantity),
+        unit: input.unit ?? null,
+        category: input.category ?? 'other',
+        checked: false,
+        sortOrder: maxOrder + 1,
+      })
+      .returning();
+    return row!;
+  }
+
+  async deleteShoppingItem(userId: string, planId: string, itemId: string) {
+    await this.assertPlanOwnership(userId, planId);
+    const db = getDb();
+    const [row] = await db
+      .delete(shoppingListItems)
+      .where(and(eq(shoppingListItems.id, itemId), eq(shoppingListItems.mealPlanId, planId)))
+      .returning({ id: shoppingListItems.id });
+    if (!row) throw new PlannerError('Shopping list item not found', 404);
+    return row;
+  }
+}

@@ -13,10 +13,24 @@ describe('@rationo/database schema', () => {
     expect(mod.mealPlanItems).toBeDefined();
     expect(mod.nutritionCache).toBeDefined();
     expect(mod.recipeCache).toBeDefined();
+    expect(mod.shoppingListItems).toBeDefined();
     const tableNames = Object.keys(mod).filter(
       (k) => k !== 'getDb' && k !== 'closeDb' && k !== 'runMigration',
     );
-    expect(tableNames).toHaveLength(10);
+    expect(tableNames).toHaveLength(11);
+  });
+
+  it('recipes table is owned by a user', async () => {
+    const { recipes } = await import('../schema');
+    expect(Object.keys(recipes)).toContain('userId');
+  });
+
+  it('shopping list items belong to a meal plan', async () => {
+    const { shoppingListItems } = await import('../schema');
+    const columns = Object.keys(shoppingListItems);
+    expect(columns).toContain('mealPlanId');
+    expect(columns).toContain('checked');
+    expect(columns).toContain('category');
   });
 
   it('users table has expected columns', async () => {

@@ -1,0 +1,178 @@
+import { Hono } from 'hono';
+import { zValidator } from '@hono/zod-validator';
+import { HTTPException } from 'hono/http-exception';
+import { PlannerService, PlannerError } from '../planner/service.js';
+import {
+  addPlanItemSchema,
+  addShoppingItemSchema,
+  createPlanSchema,
+  createRecipeSchema,
+  setCheckedSchema,
+  updatePlanItemSchema,
+  updatePlanSchema,
+  updateRecipeSchema,
+} from '../planner/validation.js';
+
+/**
+ * Planner API — the non-AI path to recipes, meal plans and shopping lists.
+ *
+ * Deliberately independent from `/api/chat/*`: no chat session, no LLM, no
+ * structured-data parsing. An AI assistant can later be layered on top and
+ * write through these same tables.
+ */
+const router = new Hono<{ Variables: { userId: string } }>();
+const planner = new PlannerService();
+
+/** Map domain errors onto HTTP without leaking internals. */
+async function run<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof PlannerError) {
+      throw new HTTPException(err.status as 400 | 404 | 409, { message: err.message });
+    }
+    throw err;
+  }
+}
+
+const userId = (c: any) => c.get('userId') as string;
+
+// ── Recipes ────────────────────────────────────────────────────────────────
+
+router.get('/recipes', async (c) => {
+  const rows = await planner.listRecipes(userId(c));
+  return c.json({ success: true, data: rows });
+});
+
+router.post('/recipes', zValidator('json', createRecipeSchema), async (c) => {
+  const row = await run(() => planner.createRecipe(userId(c), c.req.valid('json')));
+  return c.json({ success: true, data: row }, 201);
+});
+
+router.get('/recipes/:recipeId', async (c) => {
+  const row = await planner.getRecipe(userId(c), c.req.param('recipeId'));
+  if (!row) throw new HTTPException(404, { message: 'Recipe not found' });
+  return c.json({ success: true, data: row });
+});
+
+router.patch('/recipes/:recipeId', zValidator('json', updateRecipeSchema), async (c) => {
+  const row = await run(() =>
+    planner.updateRecipe(userId(c), c.req.param('recipeId'), c.req.valid('json')),
+  );
+  return c.json({ success: true, data: row });
+});
+
+router.delete('/recipes/:recipeId', async (c) => {
+  const row = await run(() => planner.deleteRecipe(userId(c), c.req.param('recipeId')));
+  return c.json({ success: true, data: row });
+});
+
+// ── Meal plans ─────────────────────────────────────────────────────────────
+
+router.get('/plans', async (c) => {
+  const rows = await planner.listPlans(userId(c));
+  return c.json({ success: true, data: rows });
+});
+
+router.post('/plans', zValidator('json', createPlanSchema), async (c) => {
+  const row = await run(() => planner.createPlan(userId(c), c.req.valid('json')));
+  return c.json({ success: true, data: row }, 201);
+});
+
+router.get('/plans/:planId', async (c) => {
+  const plan = await planner.getPlan(userId(c), c.req.param('planId'));
+  if (!plan) throw new HTTPException(404, { message: 'Meal plan not found' });
+  return c.json({ success: true, data: plan });
+});
+
+router.patch('/plans/:planId', zValidator('json', updatePlanSchema), async (c) => {
+  const row = await run(() =>
+    planner.updatePlan(userId(c), c.req.param('planId'), c.req.valid('json')),
+  );
+  return c.json({ success: true, data: row });
+});
+
+router.delete('/plans/:planId', async (c) => {
+  const row = await run(() => planner.deletePlan(userId(c), c.req.param('planId')));
+  return c.json({ success: true, data: row });
+});
+
+// ── Plan items ─────────────────────────────────────────────────────────────
+
+router.post('/plans/:planId/items', zValidator('json', addPlanItemSchema), async (c) => {
+  const row = await run(() =>
+    planner.addItem(userId(c), c.req.param('planId'), c.req.valid('json')),
+  );
+  return c.json({ success: true, data: row }, 201);
+});
+
+router.patch(
+  '/plans/:planId/items/:itemId',
+  zValidator('json', updatePlanItemSchema),
+  async (c) => {
+    const row = await run(() =>
+      planner.updateItem(
+        userId(c),
+        c.req.param('planId'),
+        c.req.param('itemId'),
+        c.req.valid('json'),
+      ),
+    );
+    return c.json({ success: true, data: row });
+  },
+);
+
+router.delete('/plans/:planId/items/:itemId', async (c) => {
+  const row = await run(() =>
+    planner.deleteItem(userId(c), c.req.param('planId'), c.req.param('itemId')),
+  );
+  return c.json({ success: true, data: row });
+});
+
+// ── Shopping list ──────────────────────────────────────────────────────────
+
+router.get('/plans/:planId/shopping-list', async (c) => {
+  const row = await run(() => planner.getShoppingList(userId(c), c.req.param('planId')));
+  return c.json({ success: true, data: row });
+});
+
+router.post('/plans/:planId/shopping-list/regenerate', async (c) => {
+  const row = await run(() => planner.regenerateShoppingList(userId(c), c.req.param('planId')));
+  return c.json({ success: true, data: row });
+});
+
+router.post(
+  '/plans/:planId/shopping-list/items',
+  zValidator('json', addShoppingItemSchema),
+  async (c) => {
+    const row = await run(() =>
+      planner.addShoppingItem(userId(c), c.req.param('planId'), c.req.valid('json')),
+    );
+    return c.json({ success: true, data: row }, 201);
+  },
+);
+
+router.patch(
+  '/plans/:planId/shopping-list/items/:itemId',
+  zValidator('json', setCheckedSchema),
+  async (c) => {
+    const row = await run(() =>
+      planner.setShoppingItemChecked(
+        userId(c),
+        c.req.param('planId'),
+        c.req.param('itemId'),
+        c.req.valid('json').checked,
+      ),
+    );
+    return c.json({ success: true, data: row });
+  },
+);
+
+router.delete('/plans/:planId/shopping-list/items/:itemId', async (c) => {
+  const row = await run(() =>
+    planner.deleteShoppingItem(userId(c), c.req.param('planId'), c.req.param('itemId')),
+  );
+  return c.json({ success: true, data: row });
+});
+
+export default router;

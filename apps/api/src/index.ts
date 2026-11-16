@@ -15,6 +15,7 @@ import chatRoutes from './routes/chat.js';
 import recipeRoutes from './routes/recipes.js';
 import validationRoutes from './routes/validation.js';
 import mealPlanRoutes from './routes/meal-plans.js';
+import plannerRoutes from './routes/planner.js';
 
 const app = new Hono();
 
@@ -51,6 +52,7 @@ app.route('/api/chat', chatRoutes);
 app.route('/api/recipes', recipeRoutes);
 app.route('/api/validation', validationRoutes);
 app.route('/api/meal-plans', mealPlanRoutes);
+app.route('/api/planner', plannerRoutes);
 
 // Error handling
 app.onError(errorHandler);

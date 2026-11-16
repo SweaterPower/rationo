@@ -113,31 +113,41 @@ export const chatMessages = pgTable(
 );
 
 // ── Recipes ────────────────────────────────────────────────────────────────
-export const recipes = pgTable('recipes', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  sourceId: varchar('source_id', { length: 255 }),
-  sourceType: varchar('source_type', { length: 50 }).notNull(),
-  sourceUrl: text('source_url'),
-  title: varchar('title', { length: 500 }).notNull(),
-  imageUrl: text('image_url'),
-  servings: integer('servings'),
-  prepTimeMinutes: integer('prep_time_minutes'),
-  cookTimeMinutes: integer('cook_time_minutes'),
-  ingredients: jsonb('ingredients').default([]),
-  instructions: text('instructions')
-    .array()
-    .default(sql`'{}'::text[]`),
-  cuisine: text('cuisine')
-    .array()
-    .default(sql`'{}'::text[]`),
-  dietLabels: text('diet_labels')
-    .array()
-    .default(sql`'{}'::text[]`),
-  nutritionClaimed: jsonb('nutrition_claimed'),
-  nutritionValidated: jsonb('nutrition_validated'),
-  isLlmGenerated: boolean('is_llm_generated').default(false),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+// A recipe either belongs to a user (planner-first flow: created by hand or
+// imported) or is a transient artifact of a chat session (userId = null).
+// Owner-scoped recipes make the planner usable without any LLM configured.
+export const recipes = pgTable(
+  'recipes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    sourceId: varchar('source_id', { length: 255 }),
+    sourceType: varchar('source_type', { length: 50 }).notNull(),
+    sourceUrl: text('source_url'),
+    title: varchar('title', { length: 500 }).notNull(),
+    imageUrl: text('image_url'),
+    servings: integer('servings'),
+    prepTimeMinutes: integer('prep_time_minutes'),
+    cookTimeMinutes: integer('cook_time_minutes'),
+    ingredients: jsonb('ingredients').default([]),
+    instructions: text('instructions')
+      .array()
+      .default(sql`'{}'::text[]`),
+    cuisine: text('cuisine')
+      .array()
+      .default(sql`'{}'::text[]`),
+    dietLabels: text('diet_labels')
+      .array()
+      .default(sql`'{}'::text[]`),
+    nutritionClaimed: jsonb('nutrition_claimed'),
+    nutritionValidated: jsonb('nutrition_validated'),
+    isLlmGenerated: boolean('is_llm_generated').default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    userIdIdx: index('idx_recipes_user_id').on(table.userId),
+  }),
+);
 
 // ── Meal Plans ─────────────────────────────────────────────────────────────
 export const mealPlans = pgTable(
@@ -185,6 +195,29 @@ export const mealPlanItems = pgTable(
   (table) => ({
     mealPlanIdIdx: index('idx_meal_plan_items_meal_plan_id').on(table.mealPlanId),
     recipeIdIdx: index('idx_meal_plan_items_recipe_id').on(table.recipeId),
+  }),
+);
+
+// ── Shopping List Items ────────────────────────────────────────────────────
+// Derived from a meal plan's ingredients. Regenerating a list preserves the
+// `checked` state of items whose (normalized name, unit) key is unchanged.
+export const shoppingListItems = pgTable(
+  'shopping_list_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    mealPlanId: uuid('meal_plan_id')
+      .notNull()
+      .references(() => mealPlans.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 255 }).notNull(),
+    quantity: numeric('quantity', { precision: 10, scale: 2 }),
+    unit: varchar('unit', { length: 50 }),
+    category: varchar('category', { length: 50 }).default('other').notNull(),
+    checked: boolean('checked').default(false).notNull(),
+    sortOrder: integer('sort_order').default(0).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    mealPlanIdIdx: index('idx_shopping_list_items_meal_plan_id').on(table.mealPlanId),
   }),
 );
 
