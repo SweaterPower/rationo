@@ -18,7 +18,9 @@ export const createRecipeSchema = z.object({
   imageUrl: z.string().url().max(2000).nullable().optional(),
 });
 
-export const updateRecipeSchema = createRecipeSchema.partial();
+export const updateRecipeSchema = createRecipeSchema.partial().extend({
+  version: z.number().int().min(1).optional(),
+});
 
 export const createPlanSchema = z.object({
   title: z.string().max(255).nullable().optional(),
@@ -31,6 +33,7 @@ export const updatePlanSchema = z.object({
   startDate: isoDate.optional(),
   endDate: isoDate.optional(),
   status: z.enum(['active', 'archived']).optional(),
+  version: z.number().int().min(1).optional(),
 });
 
 export const addPlanItemSchema = z.object({

@@ -137,4 +137,22 @@ describeIf('planner cell uniqueness (integration, real Postgres)', () => {
     });
     expect(replacement.id).toBeTruthy();
   });
+
+  it('enforces optimistic concurrency with a version check', async () => {
+    const { PlannerService, VersionConflictError } = await import('../planner/service.js');
+    const planner = new PlannerService();
+
+    const recipe = await planner.getRecipe(TEST_USER_ID, recipeId);
+    const v1 = recipe!.version;
+    expect(v1).toBeGreaterThanOrEqual(1);
+
+    // First update using the version we read succeeds and bumps it.
+    const updated = await planner.updateRecipe(TEST_USER_ID, recipeId, { title: 'Renamed' }, v1);
+    expect(updated.version).toBe(v1 + 1);
+
+    // Re-using the stale version must be rejected, not silently applied.
+    await expect(
+      planner.updateRecipe(TEST_USER_ID, recipeId, { title: 'Stale Write' }, v1),
+    ).rejects.toBeInstanceOf(VersionConflictError);
+  });
 });

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { HTTPException } from 'hono/http-exception';
-import { PlannerService, PlannerError } from '../planner/service.js';
+import { PlannerService, PlannerError, VersionConflictError } from '../planner/service.js';
 import {
   addPlanItemSchema,
   addShoppingItemSchema,
@@ -28,6 +28,20 @@ async function run<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
+    if (err instanceof VersionConflictError) {
+      throw new HTTPException(409, {
+        res: Response.json(
+          {
+            success: false,
+            error: 'version_conflict',
+            message: err.message,
+            current: err.current,
+            your_version: err.yourVersion,
+          },
+          { status: 409 },
+        ),
+      });
+    }
     if (err instanceof PlannerError) {
       throw new HTTPException(err.status as 400 | 404 | 409, { message: err.message });
     }
@@ -36,6 +50,19 @@ async function run<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 const userId = (c: any) => c.get('userId') as string;
+
+/**
+ * Resolve the concurrency token from `If-Match: <n>` (preferred) or the body's
+ * `version` field. Returns undefined when the client sent neither.
+ */
+function expectedVersion(c: any, bodyVersion?: number): number | undefined {
+  const header = c.req.header('If-Match');
+  if (header) {
+    const n = parseInt(header.replace(/[^0-9]/g, ''), 10);
+    if (!Number.isNaN(n)) return n;
+  }
+  return bodyVersion;
+}
 
 // ── Recipes ────────────────────────────────────────────────────────────────
 
@@ -56,8 +83,14 @@ router.get('/recipes/:recipeId', async (c) => {
 });
 
 router.patch('/recipes/:recipeId', zValidator('json', updateRecipeSchema), async (c) => {
+  const body = c.req.valid('json');
   const row = await run(() =>
-    planner.updateRecipe(userId(c), c.req.param('recipeId'), c.req.valid('json')),
+    planner.updateRecipe(
+      userId(c),
+      c.req.param('recipeId'),
+      body,
+      expectedVersion(c, body.version),
+    ),
   );
   return c.json({ success: true, data: row });
 });
@@ -86,8 +119,9 @@ router.get('/plans/:planId', async (c) => {
 });
 
 router.patch('/plans/:planId', zValidator('json', updatePlanSchema), async (c) => {
+  const body = c.req.valid('json');
   const row = await run(() =>
-    planner.updatePlan(userId(c), c.req.param('planId'), c.req.valid('json')),
+    planner.updatePlan(userId(c), c.req.param('planId'), body, expectedVersion(c, body.version)),
   );
   return c.json({ success: true, data: row });
 });

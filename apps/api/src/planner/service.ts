@@ -47,6 +47,20 @@ export class PlannerError extends Error {
   }
 }
 
+/**
+ * Raised when a conditional update loses the version race. Carries the current
+ * server state so the caller can show it to the user (contract §4).
+ */
+export class VersionConflictError extends Error {
+  constructor(
+    readonly current: { id: string; version: number; updatedAt?: Date | string },
+    readonly yourVersion: number,
+  ) {
+    super('Entity was modified since you read it.');
+    this.name = 'VersionConflictError';
+  }
+}
+
 export class PlannerService {
   // ── Recipes ──────────────────────────────────────────────────────────────
 
@@ -93,7 +107,12 @@ export class PlannerService {
     return row!;
   }
 
-  async updateRecipe(userId: string, recipeId: string, input: Partial<RecipeInput>) {
+  async updateRecipe(
+    userId: string,
+    recipeId: string,
+    input: Partial<RecipeInput>,
+    expectedVersion?: number,
+  ) {
     const existing = await this.getRecipe(userId, recipeId);
     if (!existing) throw new PlannerError('Recipe not found', 404);
 
@@ -113,12 +132,24 @@ export class PlannerService {
     if (Object.keys(patch).length === 0) return existing;
 
     const db = getDb();
+    // Optimistic concurrency: only apply if the row still holds the version the
+    // client read. Bump the version on success.
+    const conditions = [eq(recipes.id, recipeId), eq(recipes.userId, userId)];
+    if (expectedVersion !== undefined) conditions.push(eq(recipes.version, expectedVersion));
     const [row] = await db
       .update(recipes)
-      .set(patch)
-      .where(and(eq(recipes.id, recipeId), eq(recipes.userId, userId)))
+      .set({ ...patch, version: sql`${recipes.version} + 1` })
+      .where(and(...conditions))
       .returning();
-    return row!;
+
+    if (!row) {
+      if (expectedVersion !== undefined) {
+        const current = await this.getRecipe(userId, recipeId);
+        if (current) throw new VersionConflictError(current, expectedVersion);
+      }
+      throw new PlannerError('Recipe not found', 404);
+    }
+    return row;
   }
 
   async deleteRecipe(userId: string, recipeId: string) {
@@ -234,6 +265,7 @@ export class PlannerService {
     userId: string,
     planId: string,
     patch: { title?: string | null; startDate?: string; endDate?: string; status?: string },
+    expectedVersion?: number,
   ) {
     const plan = await this.getPlan(userId, planId);
     if (!plan) throw new PlannerError('Meal plan not found', 404);
@@ -263,13 +295,23 @@ export class PlannerService {
         );
     }
 
+    const conditions = [
+      eq(mealPlans.id, planId),
+      eq(mealPlans.userId, userId),
+      isNull(mealPlans.deletedAt),
+    ];
+    if (expectedVersion !== undefined) conditions.push(eq(mealPlans.version, expectedVersion));
+
     const [row] = await getDb()
       .update(mealPlans)
-      .set(set)
-      .where(
-        and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt)),
-      )
+      .set({ ...set, version: sql`${mealPlans.version} + 1` })
+      .where(and(...conditions))
       .returning();
+
+    if (!row && expectedVersion !== undefined) {
+      const current = await this.getPlan(userId, planId);
+      if (current) throw new VersionConflictError(current, expectedVersion);
+    }
     return row!;
   }
 
