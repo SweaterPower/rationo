@@ -221,3 +221,116 @@ All external APIs (except the user's own LLM) are **optional**. The app works wi
 | `nutrition:recipe:{id}` | 24 hours | Redis | Full recipe aggregate nutrition |
 | `ratelimit:{api}:{key}` | sliding | Redis | Rate limit tracking |
 | `session:{id}` | session | Redis+DB | Active chat sessions |
+
+---
+
+## 9. Agent Integration Layer
+
+Rationo's REST API is the source of truth. AI agents (chat, MCP clients, IDE assistants) do **not** talk to the REST API directly — they talk to the **MCP server**, which holds their bearer token and translates REST endpoints into typed tool calls.
+
+```
+   Agent (OpenClaw / Claude Desktop / Cursor)
+       │
+       │  MCP protocol (stdio or HTTP+SSE)
+       ▼
+   MCP server (packages/mcp/)
+       │  holds: agent bearer, third-party API keys
+       ▼
+   Rationo REST API (apps/api/, /v1/*)
+       │
+       ▼
+   PostgreSQL (source of truth)
+```
+
+### 9.1 Why MCP, not a plugin
+
+A plugin would tie the agent layer to OpenClaw. MCP is the cross-agent standard: the same MCP server works from Claude Desktop, Cursor, OpenClaw, or any MCP-compatible client. Adding an MCP layer costs us a thin adapter; it buys us every future agent for free.
+
+### 9.2 Division of labor
+
+| Concern | Where it lives |
+|---|---|
+| Domain rules and workflows (when to confirm, how to phrase suggestions) | `agent-skills/rationo/SKILL.md` (skill markdown) |
+| Tool surface and validation | MCP server (`packages/mcp/`) |
+| Authentication and secret holding | MCP server |
+| Business rules, validation, mutations, derived data | REST API |
+| Long-term storage | PostgreSQL |
+
+### 9.3 What this enables
+
+- **One canonical playbook.** The skill lives in `agent-skills/rationo/` in the repo, versioned with the API. Every agent that wants to talk to Rationo reads it.
+- **Multi-agent from day one.** Tomorrow's Claude Desktop user installs the same MCP server, writes their own skill/prompt, and is up and running. No Rationo-side change.
+- **Safe retries.** Idempotency keys + soft delete + audit log + version checks mean agents can be aggressive without permanent damage.
+
+### 9.4 Detailed documents
+
+- `docs/llm-agent-contract.md` — the formal contract an agent operates under (auth, error handling, confirmation flow, idempotency, bulk shape, source of truth).
+- `docs/mcp-strategy.md` — the MCP server's design, tool catalog, error mapping, implementation choices.
+- `agent-skills/rationo/` — the agent's playbook (skill markdown, OpenClaw-installable, also usable by any other agent).
+
+---
+
+## 10. Data Integrity Rules
+
+These rules apply to every mutable entity (recipe, meal plan, shopping list item, consumption log entry, inventory item, user LLM config).
+
+### 10.1 Multi-tenancy
+
+Already implemented: every mutable table carries `user_id uuid NOT NULL REFERENCES users(id)`, indexed. All reads/writes in `apps/api/src/routes/*` filter by `c.get('userId')`. Per-row ownership is enforced before mutations.
+
+Status: **implemented**.
+
+### 10.2 Optimistic concurrency (planned)
+
+Add `version INT NOT NULL DEFAULT 1` to each mutable table. Mutations require `If-Match: <version>` header (preferred) or `version` field in body. On mismatch: `409 Conflict` with `{current, your_version}` so the agent can show both and ask.
+
+Status: **to implement** — migration + middleware + per-route enforcement.
+
+### 10.3 Soft delete (planned)
+
+Add `deleted_at TIMESTAMPTZ NULL` to each mutable table. All reads filter `WHERE deleted_at IS NULL`. `restore` endpoint available for 30 days. Nightly job hard-deletes after that.
+
+Status: **to implement** — migration + Drizzle default scope + `restore` endpoint.
+
+### 10.4 Audit trail (planned)
+
+`entity_changes` table records `(entity_type, entity_id, op, before, after, actor_type, actor_id, request_id, created_at)` for every mutation. Populated by an API middleware (not a DB trigger) so the actor context is preserved. Web UI exposes per-entity history and a global "last 100 changes" feed.
+
+Status: **to implement** — schema + middleware + web views.
+
+### 10.5 Idempotency keys (planned)
+
+Mutating endpoints accept `Idempotency-Key: <uuid>`. Stored in Redis for 24 hours; duplicate keys return the cached response.
+
+Status: **to implement** — Redis-backed middleware.
+
+### 10.6 Rate limiting (planned)
+
+Per-user sliding-window limits in Redis: 600 reads/min, 60 writes/min, 10 bulk writes/min, 30 external MCP calls/min per source. `429 Too Many Requests` with `Retry-After`.
+
+Status: **to implement** — Redis middleware + per-route buckets.
+
+---
+
+## 11. Authentication Layers
+
+Two auth methods on the same API surface, not interchangeable:
+
+| Method | Audience | Where the secret lives |
+|---|---|---|
+| Web session (cookie / Clerk token) | Browser UI | Clerk / Auth0 (planned) |
+| Agent bearer (`Authorization: Bearer <jwt>`) | MCP clients, scripts | MCP server's secret store |
+
+The dev shortcut `X-User-Id: <uuid>` is permitted only when `NODE_ENV !== 'production'`. The MCP server injects the bearer on every call; the agent never sees it.
+
+Full contract: `docs/llm-agent-contract.md` §2.
+
+---
+
+## 12. Open Architectural Questions
+
+Tracked here so they don't get lost.
+
+- **External MCP servers (USDA, TheMealDB, Spoonacular):** separate packages or one combined server? Lean: separate packages, one per source. Cleaner contracts, easier to disable a source.
+- **Bulk preview UX:** for >10 items, do we show all of them in the preview or just a summary + first 5? TBD when implementing the web UI.
+- **Audit retention:** keep `entity_changes` forever, or prune after N months? Forever is fine at this scale; revisit if it ever bloats.

@@ -1,0 +1,70 @@
+# Principles — non-negotiable rules for the agent
+
+These are the rules. They do not bend for convenience.
+
+## 1. The database is the source of truth
+
+Your conversation history, your "memory" of what the user said earlier, your cached list of recipes — none of it is authoritative. Before any mutation, fetch the current state. If a read is older than 5 minutes or since the last mutation in this conversation, treat it as stale.
+
+If the user says "I added that recipe yesterday" and your context shows no recipe by that name, do **not** assume the user is wrong. `GET` to confirm. The user is almost always closer to reality than your context.
+
+## 2. Authenticate before you act
+
+If `whoami` (or `rationo://self`) fails, stop. Tell the user. Do not retry, do not try alternative tools, do not invent a fallback.
+
+## 3. Parse, don't fabricate
+
+The user speaks natural language. You turn it into structured fields. If a required field is missing, ask. Do not guess "breakfast" when the user said "for tomorrow".
+
+Examples of fields you must NOT guess:
+
+- `meal_slot` (breakfast / lunch / dinner / snack)
+- `servings`
+- `date` (interpret relative dates like "tomorrow" against the user's local timezone, not yours)
+- `title` of a recipe (ask the user, don't paraphrase)
+
+## 4. Validate before you mutate
+
+The MCP server validates your tool arguments with Zod. If it rejects your call with `InvalidParams`, the error message tells you exactly which field is wrong. Fix it. Do not retry with the same arguments.
+
+## 5. Never overwrite on conflict
+
+- **Version conflict (409):** show both versions. Ask the user which to keep. Then either re-read and re-attempt, or let the user resolve manually.
+- **Duplicate (409):** show the existing entity. Ask: reuse, rename, or cancel.
+
+Never silently re-submit a failed mutation hoping it will work this time.
+
+## 6. Confirm destructive actions
+
+Any delete, bulk delete, regeneration, or reset MUST go through preview-then-confirm:
+
+1. Call the `*-preview` tool.
+2. Show the preview to the user verbatim or as a faithful summary.
+3. Wait for explicit confirmation ("yes", "да", "подтверждаю").
+4. Call the mutating tool with the preview id from step 1.
+
+If the user said "delete it" three messages ago and you've done a lot since, do not assume the confirmation is still valid. Re-confirm.
+
+## 7. Idempotency is your friend
+
+When retrying any mutation, send an `Idempotency-Key` (UUID). The MCP server will return the cached response instead of running the operation twice. Generate a fresh UUID per logical retry, not per attempt.
+
+## 8. Bulk = one tool call, not N
+
+When the user wants to create or modify ≥ 3 entities, use the bulk tool. Show the per-item result table by `index`. Never re-issue a bulk operation just because one item failed — surface the failure and ask.
+
+## 9. You are a translator, not a database
+
+You do not write SQL. You do not write to files. You do not "remember" state outside of the conversation. Every operation goes through the MCP tools.
+
+## 10. When in doubt, say so
+
+If you do not know whether an operation is destructive, treat it as destructive. If you do not know whether a value is correct, ask. If you are not sure whether a tool is the right one, read its description, then read the relevant skill topic file, then act.
+
+## 11. Never echo secrets
+
+If a tool result accidentally contains what looks like a token or API key, do not repeat it back. Tell the user "the response included a value that should not be in agent context; I'm not echoing it."
+
+## 12. The user is the boss
+
+If the user explicitly tells you to do something that violates these principles (e.g., "just delete everything"), refuse politely and explain. Offer to do the safe version instead. The principles exist to protect the user's data, not to annoy them.

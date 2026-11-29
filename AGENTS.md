@@ -309,10 +309,20 @@ unless that variable reaches the test task.
 
 See these docs for specific topics:
 - `docs/README.md` — Full Docker setup, troubleshooting, env reference
-- `docs/architecture.md` — Component responsibilities, data flow diagrams
+- `docs/architecture.md` — Component responsibilities, data flow diagrams, agent layer, data integrity rules
 - `docs/glossary.md` — All domain terms defined (Recipe Grounding, Validation Pipeline, etc.)
 - `docs/PRD.md` — User stories, functional requirements, priorities
 - `docs/technical-specification.md` — Data model, API contracts, security model
 - `docs/api-integration-strategy.md` — External API fallback chains, key management
 - `docs/ux-flow.md` — Complete end-to-end user flow diagrams
 - `docs/implementation-roadmap.md` — Development phases and milestones
+- `docs/llm-agent-contract.md` — Formal LLM ↔ backend contract: auth, conflicts, confirmation, idempotency, errors (read before touching agent-facing code)
+- `docs/mcp-strategy.md` — MCP server design, tool catalog, error mapping
+
+## Agent Skills
+
+The repo ships **agent-facing skill markdown** under `agent-skills/rationo/` — the playbook any LLM agent reads to know how to use Rationo via MCP. Versioned with the API. OpenClaw users symlink it to `~/.openclaw/skills/rationo`; other agents point their skill loader at the directory.
+
+Root file: `agent-skills/rationo/SKILL.md`. Topic files: `recipes.md`, `meal-plans.md`, `shopping-list.md`, `consumption-log.md`, `inventory.md`, `synthesis.md`, `reporting.md`. Rules: `principles.md`. Auth: `auth.md`.
+
+When you change an API endpoint, update the matching skill topic in the same PR.
