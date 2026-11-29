@@ -3,7 +3,7 @@ import { MealPlanService } from '../services/index.js';
 import { HTTPException } from 'hono/http-exception';
 import { getDb } from '@rationo/database';
 import { recipes } from '@rationo/database';
-import { inArray } from 'drizzle-orm';
+import { inArray, isNull, and } from 'drizzle-orm';
 
 const router = new Hono<{ Variables: { userId: string } }>();
 
@@ -45,7 +45,7 @@ router.get('/:id', async (c) => {
         nutritionValidated: recipes.nutritionValidated,
       })
       .from(recipes)
-      .where(inArray(recipes.id, recipeIds));
+      .where(and(inArray(recipes.id, recipeIds), isNull(recipes.deletedAt)));
     for (const r of rows) {
       recipeMap[r.id] = r;
     }

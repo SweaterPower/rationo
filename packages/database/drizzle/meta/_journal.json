@@ -36,6 +36,13 @@
       "when": 1795973714312,
       "tag": "0004_meal_plan_cell_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795974012277,
+      "tag": "0005_soft_delete",
+      "breakpoints": true
     }
   ]
 }

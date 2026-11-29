@@ -17,6 +17,7 @@ vi.mock('drizzle-orm', () => ({
   eq: vi.fn((a: any, b: any) => ({ op: 'eq', a, b })),
   and: vi.fn((...args: any[]) => ({ op: 'and', args })),
   desc: vi.fn((a: any) => ({ op: 'desc', a })),
+  isNull: vi.fn((a: any) => ({ op: 'isNull', a })),
 }));
 
 vi.mock('../middleware/logger', () => ({
@@ -296,16 +297,18 @@ describe('LlmConfigService', () => {
     expect(mockDb.update).toHaveBeenCalled();
   });
 
-  it('deleteConfig performs delete', async () => {
-    mockDb.delete.mockReturnValue({
-      where: vi.fn().mockResolvedValue(undefined),
+  it('deleteConfig soft-deletes the config', async () => {
+    mockDb.update.mockReturnValue({
+      set: vi.fn().mockReturnValue({
+        where: vi.fn().mockResolvedValue(undefined),
+      }),
     });
 
     const { LlmConfigService } = await import('../services/index');
     const service = new LlmConfigService();
 
     await service.deleteConfig('user-1');
-    expect(mockDb.delete).toHaveBeenCalled();
+    expect(mockDb.update).toHaveBeenCalled();
   });
 });
 

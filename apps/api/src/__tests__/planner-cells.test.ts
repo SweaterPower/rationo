@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, isNull } from 'drizzle-orm';
 
 /**
  * Integration test for the planner cell-uniqueness rule: a meal plan holds at
@@ -97,5 +97,44 @@ describeIf('planner cell uniqueness (integration, real Postgres)', () => {
     await expect(
       planner.updateItem(TEST_USER_ID, planId, dinner.id, { mealSlot: 'lunch' }),
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('soft-deletes a plan (hides it) and restores it', async () => {
+    const { PlannerService } = await import('../planner/service.js');
+    const planner = new PlannerService();
+
+    await planner.deletePlan(TEST_USER_ID, planId);
+    expect(await planner.getPlan(TEST_USER_ID, planId)).toBeNull();
+    const listed = await planner.listPlans(TEST_USER_ID);
+    expect(listed.some((p: any) => p.id === planId)).toBe(false);
+
+    await planner.restorePlan(TEST_USER_ID, planId);
+    const restored = await planner.getPlan(TEST_USER_ID, planId);
+    expect(restored).not.toBeNull();
+    expect(restored!.items.length).toBeGreaterThan(0);
+  });
+
+  it('frees a slot after the occupying item is soft-deleted', async () => {
+    const { PlannerService } = await import('../planner/service.js');
+    const planner = new PlannerService();
+
+    const [lunch] = await db
+      .select()
+      .from(schema.mealPlanItems)
+      .where(
+        and(
+          eq(schema.mealPlanItems.mealPlanId, planId),
+          eq(schema.mealPlanItems.mealSlot, 'lunch'),
+          isNull(schema.mealPlanItems.deletedAt),
+        ),
+      );
+
+    await planner.deleteItem(TEST_USER_ID, planId, lunch.id);
+    const replacement = await planner.addItem(TEST_USER_ID, planId, {
+      recipeId,
+      date: '2026-02-01',
+      mealSlot: 'lunch',
+    });
+    expect(replacement.id).toBeTruthy();
   });
 });

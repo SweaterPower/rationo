@@ -53,23 +53,33 @@ export const userProfiles = pgTable('user_profiles', {
 });
 
 // ── User LLM Configs ───────────────────────────────────────────────────────
-export const userLlmConfigs = pgTable('user_llm_configs', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' })
-    .unique(),
-  provider: varchar('provider', { length: 50 }).default('openai-compatible'),
-  baseUrl: text('base_url').notNull(),
-  apiKeyEncrypted: text('api_key_encrypted').notNull(),
-  apiKeyNonce: text('api_key_nonce').notNull(),
-  apiKeyTag: text('api_key_tag').notNull(),
-  modelName: varchar('model_name', { length: 255 }).notNull(),
-  maxTokens: integer('max_tokens').default(4096),
-  temperature: numeric('temperature', { precision: 3, scale: 2 }).default('0.70'),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const userLlmConfigs = pgTable(
+  'user_llm_configs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: varchar('provider', { length: 50 }).default('openai-compatible'),
+    baseUrl: text('base_url').notNull(),
+    apiKeyEncrypted: text('api_key_encrypted').notNull(),
+    apiKeyNonce: text('api_key_nonce').notNull(),
+    apiKeyTag: text('api_key_tag').notNull(),
+    modelName: varchar('model_name', { length: 255 }).notNull(),
+    maxTokens: integer('max_tokens').default(4096),
+    temperature: numeric('temperature', { precision: 3, scale: 2 }).default('0.70'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => ({
+    // One live config per user; a soft-deleted config no longer blocks a fresh
+    // one, but history is preserved.
+    userIdUnique: uniqueIndex('uq_user_llm_configs_user_id')
+      .on(table.userId)
+      .where(sql`deleted_at IS NULL`),
+  }),
+);
 
 // ── Chat Sessions ──────────────────────────────────────────────────────────
 export const chatSessions = pgTable(
@@ -144,6 +154,7 @@ export const recipes = pgTable(
     nutritionValidated: jsonb('nutrition_validated'),
     isLlmGenerated: boolean('is_llm_generated').default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (table) => ({
     userIdIdx: index('idx_recipes_user_id').on(table.userId),
@@ -169,6 +180,7 @@ export const mealPlans = pgTable(
     totalNutrition: jsonb('total_nutrition'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (table) => ({
     userIdIdx: index('idx_meal_plans_user_id').on(table.userId),
@@ -192,17 +204,16 @@ export const mealPlanItems = pgTable(
     servingsPlanned: integer('servings_planned').default(1),
     notes: text('notes'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (table) => ({
     mealPlanIdIdx: index('idx_meal_plan_items_meal_plan_id').on(table.mealPlanId),
     recipeIdIdx: index('idx_meal_plan_items_recipe_id').on(table.recipeId),
-    // One meal per (plan, day, slot): a cell holds at most one recipe. This is
-    // what the planner UI already enforces client-side; enforce it at the DB.
-    cellUnique: uniqueIndex('uq_meal_plan_items_cell').on(
-      table.mealPlanId,
-      table.date,
-      table.mealSlot,
-    ),
+    // One live meal per (plan, day, slot). Partial index so a soft-deleted item
+    // frees its cell for a replacement without resurrecting history.
+    cellUnique: uniqueIndex('uq_meal_plan_items_cell')
+      .on(table.mealPlanId, table.date, table.mealSlot)
+      .where(sql`deleted_at IS NULL`),
   }),
 );
 
@@ -223,6 +234,7 @@ export const shoppingListItems = pgTable(
     checked: boolean('checked').default(false).notNull(),
     sortOrder: integer('sort_order').default(0).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (table) => ({
     mealPlanIdIdx: index('idx_shopping_list_items_meal_plan_id').on(table.mealPlanId),

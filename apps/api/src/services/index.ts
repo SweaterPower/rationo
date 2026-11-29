@@ -9,7 +9,7 @@ import {
   chatMessages,
   users,
 } from '@rationo/database';
-import { eq, desc } from 'drizzle-orm';
+import { eq, desc, and, isNull } from 'drizzle-orm';
 import type { UserProfile, ParsedRecipe } from '@rationo/shared';
 import { logger } from '../middleware/logger.js';
 
@@ -80,7 +80,7 @@ export class LlmConfigService {
     const [config] = await db
       .select()
       .from(userLlmConfigs)
-      .where(eq(userLlmConfigs.userId, userId));
+      .where(and(eq(userLlmConfigs.userId, userId), isNull(userLlmConfigs.deletedAt)));
     return config ?? null;
   }
 
@@ -110,15 +110,18 @@ export class LlmConfigService {
 
     const [config] = await db
       .update(userLlmConfigs)
-      .set({ ...data, updatedAt: new Date() } as any)
-      .where(eq(userLlmConfigs.userId, userId))
+      .set({ ...data, updatedAt: new Date(), deletedAt: null } as any)
+      .where(and(eq(userLlmConfigs.userId, userId), isNull(userLlmConfigs.deletedAt)))
       .returning();
     return config;
   }
 
   async deleteConfig(userId: string) {
     const db = getDb();
-    await db.delete(userLlmConfigs).where(eq(userLlmConfigs.userId, userId));
+    await db
+      .update(userLlmConfigs)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(userLlmConfigs.userId, userId), isNull(userLlmConfigs.deletedAt)));
   }
 }
 
@@ -256,7 +259,10 @@ export class MealPlanService {
 
   async getMealPlan(planId: string) {
     const db = getDb();
-    const [plan] = await db.select().from(mealPlans).where(eq(mealPlans.id, planId));
+    const [plan] = await db
+      .select()
+      .from(mealPlans)
+      .where(and(eq(mealPlans.id, planId), isNull(mealPlans.deletedAt)));
     return plan ?? null;
   }
 
@@ -268,7 +274,7 @@ export class MealPlanService {
     const items = await db
       .select()
       .from(mealPlanItems)
-      .where(eq(mealPlanItems.mealPlanId, planId))
+      .where(and(eq(mealPlanItems.mealPlanId, planId), isNull(mealPlanItems.deletedAt)))
       .orderBy(mealPlanItems.date, mealPlanItems.mealSlot);
 
     return { ...plan, items };
@@ -279,7 +285,7 @@ export class MealPlanService {
     return db
       .select()
       .from(mealPlans)
-      .where(eq(mealPlans.userId, userId))
+      .where(and(eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt)))
       .orderBy(desc(mealPlans.createdAt));
   }
 
@@ -307,7 +313,7 @@ export class MealPlanService {
       const [existingPlan] = await tx
         .select()
         .from(mealPlans)
-        .where(eq(mealPlans.chatSessionId, sessionId));
+        .where(and(eq(mealPlans.chatSessionId, sessionId), isNull(mealPlans.deletedAt)));
       if (existingPlan) {
         return { mealPlan: existingPlan, items: [], duplicate: true, skipped: [] as string[] };
       }

@@ -97,6 +97,12 @@ router.delete('/plans/:planId', async (c) => {
   return c.json({ success: true, data: row });
 });
 
+// Restore a soft-deleted plan (within the recovery window).
+router.post('/plans/:planId/restore', async (c) => {
+  const row = await run(() => planner.restorePlan(userId(c), c.req.param('planId')));
+  return c.json({ success: true, data: row });
+});
+
 // ── Plan items ─────────────────────────────────────────────────────────────
 
 router.post('/plans/:planId/items', zValidator('json', addPlanItemSchema), async (c) => {
