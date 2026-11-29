@@ -2,7 +2,7 @@
   "name": "rationo",
   "version": "0.1.0",
   "private": true,
-  "description": "AI-powered meal planning app — open-source, self-hosted, BYO LLM",
+  "description": "Meal planning app \u2014 open-source, self-hosted, agent-ready (MCP)",
   "license": "MIT",
   "scripts": {
     "dev": "turbo dev",

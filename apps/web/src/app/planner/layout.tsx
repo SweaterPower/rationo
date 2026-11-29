@@ -46,22 +46,10 @@ export default function PlannerLayout({ children }: { children: React.ReactNode 
 
         <div className="border-t border-[var(--border)] p-3 space-y-1">
           <Link
-            href="/"
-            className="block text-sm px-3 py-2 rounded text-[var(--muted-foreground)] hover:bg-white"
-          >
-            💬 AI Assistant
-          </Link>
-          <Link
             href="/profile"
             className="block text-sm px-3 py-2 rounded text-[var(--muted-foreground)] hover:bg-white"
           >
             ⚙ Profile
-          </Link>
-          <Link
-            href="/settings"
-            className="block text-sm px-3 py-2 rounded text-[var(--muted-foreground)] hover:bg-white"
-          >
-            🔑 LLM Settings
           </Link>
         </div>
       </aside>

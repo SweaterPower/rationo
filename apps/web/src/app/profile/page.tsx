@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { api } from '@/lib/api';
+import { profileApi as api } from '@/lib/profile-api';
 
 const DIETARY_OPTIONS = [
   'None',

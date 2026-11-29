@@ -21,7 +21,7 @@ self-hosted meal planning app, and we welcome all contributions.
 
 - **Code style**: TypeScript strict mode. Run `npm run typecheck` before committing.
 - **Testing**: Add tests for new features. Run `npm run test` to run all tests.
-- **Commits**: Use descriptive commit messages. Prefix with the area (e.g., `feat(chat): add SSE streaming`).
+- **Commits**: Use descriptive commit messages. Prefix with the area (e.g., `feat(planner): add plan item reordering`).
 
 ## Project Structure
 

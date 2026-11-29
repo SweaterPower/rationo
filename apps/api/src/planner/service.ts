@@ -1,14 +1,14 @@
 /**
  * Planner service — the non-AI path to a meal plan.
  *
- * Everything here works without an LLM: the user creates recipes by hand or
- * imports them, builds a plan by placing recipes into (date, slot) cells, and
- * gets a shopping list derived from the plan.
+ * The user creates recipes by hand or imports them, builds a plan by placing
+ * recipes into (date, slot) cells, and gets a shopping list derived from the
+ * plan. No external service is involved anywhere in this path.
  *
- * This module deliberately owns its own queries instead of going through
- * `MealPlanService` (which is chat-finalization oriented) so the two flows can
- * evolve independently. Both write to the same `meal_plans` / `meal_plan_items`
- * tables, so a chat-produced plan is visible in the planner and vice versa.
+ * This module owns its own queries rather than going through
+ * `MealPlanService` (which serves the read-only `/api/meal-plans` endpoints) so
+ * the two can evolve independently. Both write to the same `meal_plans` /
+ * `meal_plan_items` tables.
  */
 
 import { getDb, recipes, mealPlans, mealPlanItems, shoppingListItems } from '@rationo/database';
@@ -101,7 +101,6 @@ export class PlannerService {
         cuisine: input.cuisine ?? [],
         dietLabels: input.dietLabels ?? [],
         nutritionClaimed: input.nutritionClaimed ?? null,
-        isLlmGenerated: false,
       })
       .returning();
     return row!;
@@ -251,7 +250,6 @@ export class PlannerService {
       .insert(mealPlans)
       .values({
         userId,
-        chatSessionId: null,
         title: input.title?.trim() || null,
         startDate: input.startDate,
         endDate: input.endDate,

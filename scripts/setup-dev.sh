@@ -24,21 +24,10 @@ echo ""
 echo "Step 1: Configure environment"
 if [ -f "$ROOT_DIR/.env" ]; then
   echo "  .env already exists. Using existing file."
-  echo "  Please verify it has the required values (especially ENCRYPTION_KEY)."
 else
   cp "$ROOT_DIR/.env.example" "$ROOT_DIR/.env"
-  # Generate a random encryption key so the app works immediately
-  ENC_KEY=$(openssl rand -hex 32 2>/dev/null || echo "0000000000000000000000000000000000000000000000000000000000000000")
-  if [ "$ENC_KEY" != "0000000000000000000000000000000000000000000000000000000000000000" ]; then
-    # Replace the placeholder encryption key with a real one
-    if [[ "$OSTYPE" == "darwin"* ]]; then
-      sed -i '' "s/ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000/ENCRYPTION_KEY=${ENC_KEY}/" "$ROOT_DIR/.env"
-    else
-      sed -i "s/ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000/ENCRYPTION_KEY=${ENC_KEY}/" "$ROOT_DIR/.env"
-    fi
-    echo "  Generated a random ENCRYPTION_KEY."
-  fi
-  echo "  Created .env from .env.example. Edit it to add your LLM API key if desired."
+  echo "  Created .env from .env.example. Every value is optional — add recipe or"
+  echo "  nutrition API keys only if you want external search/validation."
 fi
 
 # ── Step 2: Build the dev image ────────────────────────────────────────

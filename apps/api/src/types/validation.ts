@@ -13,39 +13,6 @@ export const updateProfileSchema = z.object({
   mealsPerDay: z.number().int().min(1).max(6).optional(),
 });
 
-// LLM config validation
-export const llmConfigSchema = z.object({
-  provider: z.enum(['openai-compatible']).default('openai-compatible'),
-  base_url: z.string().url('Must be a valid URL (e.g., https://api.openai.com/v1)'),
-  // Optional — if omitted/empty, the existing encrypted key is preserved
-  api_key: z.string().optional(),
-  model_name: z.string().min(1, 'Model name is required'),
-  max_tokens: z.number().int().min(256).max(128000).default(4096),
-  temperature: z.number().min(0).max(2).default(0.7),
-});
-
-export const llmTestSchema = z.object({
-  base_url: z.string().url(),
-  api_key: z.string().min(1),
-  model_name: z.string().min(1),
-});
-
-// Chat session validation
-export const createSessionSchema = z.object({
-  plan_start_date: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
-  plan_end_date: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
-});
-
-export const sendMessageSchema = z.object({
-  content: z.string().min(1, 'Message content is required'),
-});
-
 // Recipe search validation
 export const searchRecipesSchema = z.object({
   query: z.string().min(1),
@@ -96,28 +63,4 @@ export const validateBatchSchema = z.object({
       }),
     )
     .min(1, 'At least one recipe is required'),
-});
-
-// Session update schema (for PATCH /sessions/:id)
-export const updateSessionSchema = z.object({
-  status: z.enum(['suggesting_recipes', 'planning', 'completed', 'archived']).optional(),
-  context: z
-    .object({
-      phase: z.enum(['suggesting_recipes', 'planning']).optional(),
-      recipes: z.record(z.string(), z.any()).optional(),
-      tentativePlan: z.any().nullable().optional(),
-      appliedPlan: z.any().nullable().optional(),
-    })
-    .optional(),
-});
-
-// Session context update schema (for PATCH /sessions/:id/context).
-// Fields are merged into the existing context, so the client can send only
-// what changed (e.g. just the recipes map after a nutrition validation).
-export const updateContextSchema = z.object({
-  phase: z.enum(['suggesting_recipes', 'planning']).optional(),
-  recipeCounter: z.number().int().min(0).optional(),
-  recipes: z.record(z.string(), z.any()).optional(),
-  tentativePlan: z.any().nullable().optional(),
-  appliedPlan: z.any().nullable().optional(),
 });

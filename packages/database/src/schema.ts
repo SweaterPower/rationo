@@ -52,81 +52,9 @@ export const userProfiles = pgTable('user_profiles', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-// ── User LLM Configs ───────────────────────────────────────────────────────
-export const userLlmConfigs = pgTable(
-  'user_llm_configs',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    provider: varchar('provider', { length: 50 }).default('openai-compatible'),
-    baseUrl: text('base_url').notNull(),
-    apiKeyEncrypted: text('api_key_encrypted').notNull(),
-    apiKeyNonce: text('api_key_nonce').notNull(),
-    apiKeyTag: text('api_key_tag').notNull(),
-    modelName: varchar('model_name', { length: 255 }).notNull(),
-    maxTokens: integer('max_tokens').default(4096),
-    temperature: numeric('temperature', { precision: 3, scale: 2 }).default('0.70'),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-    deletedAt: timestamp('deleted_at', { withTimezone: true }),
-  },
-  (table) => ({
-    // One live config per user; a soft-deleted config no longer blocks a fresh
-    // one, but history is preserved.
-    userIdUnique: uniqueIndex('uq_user_llm_configs_user_id')
-      .on(table.userId)
-      .where(sql`deleted_at IS NULL`),
-  }),
-);
-
-// ── Chat Sessions ──────────────────────────────────────────────────────────
-export const chatSessions = pgTable(
-  'chat_sessions',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    llmConfigId: uuid('llm_config_id').references(() => userLlmConfigs.id, {
-      onDelete: 'set null',
-    }),
-    status: varchar('status', { length: 50 }).default('suggesting_recipes').notNull(),
-    planStartDate: date('plan_start_date'),
-    planEndDate: date('plan_end_date'),
-    context: jsonb('context').default({}),
-    metadata: jsonb('metadata').default({}),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => ({
-    userIdIdx: index('idx_chat_sessions_user_id').on(table.userId),
-  }),
-);
-
-// ── Chat Messages ──────────────────────────────────────────────────────────
-export const chatMessages = pgTable(
-  'chat_messages',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    sessionId: uuid('session_id')
-      .notNull()
-      .references(() => chatSessions.id, { onDelete: 'cascade' }),
-    role: varchar('role', { length: 20 }).notNull(),
-    content: text('content'),
-    toolCalls: jsonb('tool_calls'),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => ({
-    sessionIdIdx: index('idx_chat_messages_session_id').on(table.sessionId),
-  }),
-);
-
 // ── Recipes ────────────────────────────────────────────────────────────────
-// A recipe either belongs to a user (planner-first flow: created by hand or
-// imported) or is a transient artifact of a chat session (userId = null).
-// Owner-scoped recipes make the planner usable without any LLM configured.
+// A recipe belongs to a user; it is created by hand or imported. Owner-scoped
+// recipes keep the planner self-contained, with no external service involved.
 export const recipes = pgTable(
   'recipes',
   {
@@ -152,7 +80,6 @@ export const recipes = pgTable(
       .default(sql`'{}'::text[]`),
     nutritionClaimed: jsonb('nutrition_claimed'),
     nutritionValidated: jsonb('nutrition_validated'),
-    isLlmGenerated: boolean('is_llm_generated').default(false),
     version: integer('version').default(1).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -170,9 +97,6 @@ export const mealPlans = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    chatSessionId: uuid('chat_session_id').references(() => chatSessions.id, {
-      onDelete: 'set null',
-    }),
     title: varchar('title', { length: 255 }),
     startDate: date('start_date').notNull(),
     endDate: date('end_date').notNull(),
@@ -186,7 +110,6 @@ export const mealPlans = pgTable(
   },
   (table) => ({
     userIdIdx: index('idx_meal_plans_user_id').on(table.userId),
-    chatSessionIdIdx: index('idx_meal_plans_chat_session_id').on(table.chatSessionId),
   }),
 );
 

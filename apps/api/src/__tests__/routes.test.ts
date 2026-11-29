@@ -17,31 +17,10 @@ vi.mock('../middleware/auth', () => ({
 // Mock service layer
 const mockGetProfile = vi.fn();
 const mockUpdateProfile = vi.fn();
-const mockGetConfig = vi.fn();
-const mockUpsertConfig = vi.fn();
-const mockDeleteConfig = vi.fn();
-const mockTestConnection = vi.fn();
 vi.mock('../services/index', () => ({
   UserProfileService: vi.fn().mockImplementation(() => ({
     getProfile: mockGetProfile,
     updateProfile: mockUpdateProfile,
-  })),
-  LlmConfigService: vi.fn().mockImplementation(() => ({
-    getConfig: mockGetConfig,
-    upsertConfig: mockUpsertConfig,
-    deleteConfig: mockDeleteConfig,
-  })),
-}));
-vi.mock('../llm/provider', () => ({
-  LlmProviderService: vi.fn().mockImplementation(() => ({
-    testConnection: mockTestConnection,
-  })),
-}));
-vi.mock('../utils/encryption', () => ({
-  encrypt: vi.fn((key) => ({
-    encrypted: `enc-${key}`,
-    nonce: 'nonce123',
-    tag: 'tag123',
   })),
 }));
 
@@ -116,135 +95,6 @@ describe('Profile Routes', () => {
       body: JSON.stringify({ mealsPerDay: 10 }),
     });
     expect(res.status).toBe(400);
-  });
-});
-
-describe('LLM Config Routes', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('GET /api/llm/config returns config with masked key', async () => {
-    mockGetConfig.mockResolvedValueOnce({
-      id: 'config-1',
-      provider: 'openai-compatible',
-      baseUrl: 'https://api.openai.com/v1',
-      apiKeyEncrypted: 'sk-test-key-12345678',
-      modelName: 'gpt-4o',
-      maxTokens: 4096,
-      temperature: '0.70',
-    });
-    const { default: llmConfigRoutes } = await import('../routes/llm-config');
-    const app = new Hono();
-    app.route('/api/llm', llmConfigRoutes);
-    const res = await app.request('/api/llm/config', {
-      headers: { 'X-User-Id': 'user-1' },
-    });
-    const body = (await res.json()) as any;
-    expect(body.success).toBe(true);
-    expect(body.data.provider).toBe('openai-compatible');
-    expect(body.data.api_key_masked).toContain('****');
-    expect(body.data.base_url).toBe('https://api.openai.com/v1');
-  });
-
-  it('GET /api/llm/config returns null when no config', async () => {
-    mockGetConfig.mockResolvedValueOnce(null);
-    const { default: llmConfigRoutes } = await import('../routes/llm-config');
-    const app = new Hono();
-    app.route('/api/llm', llmConfigRoutes);
-    const res = await app.request('/api/llm/config', {
-      headers: { 'X-User-Id': 'user-1' },
-    });
-    const body = (await res.json()) as any;
-    expect(body.data).toBeNull();
-  });
-
-  it('PUT /api/llm/config saves config', async () => {
-    mockUpsertConfig.mockResolvedValueOnce({
-      id: 'config-1',
-      provider: 'openai-compatible',
-      baseUrl: 'https://api.openai.com/v1',
-      modelName: 'gpt-4o',
-      maxTokens: 4096,
-      temperature: '0.70',
-    });
-    const { default: llmConfigRoutes } = await import('../routes/llm-config');
-    const app = new Hono();
-    app.route('/api/llm', llmConfigRoutes);
-    const res = await app.request('/api/llm/config', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-User-Id': 'user-1',
-      },
-      body: JSON.stringify({
-        base_url: 'https://api.openai.com/v1',
-        api_key: 'sk-test-key',
-        model_name: 'gpt-4o',
-      }),
-    });
-    const body = (await res.json()) as any;
-    expect(body.success).toBe(true);
-    expect(body.data.model_name).toBe('gpt-4o');
-  });
-
-  it('PUT /api/llm/config rejects invalid URLs', async () => {
-    const { default: llmConfigRoutes } = await import('../routes/llm-config');
-    const app = new Hono();
-    app.route('/api/llm', llmConfigRoutes);
-    const res = await app.request('/api/llm/config', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-User-Id': 'user-1',
-      },
-      body: JSON.stringify({
-        base_url: 'not-a-url',
-        api_key: 'sk-test',
-        model_name: 'gpt-4o',
-      }),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it('DELETE /api/llm/config deletes config', async () => {
-    mockDeleteConfig.mockResolvedValueOnce(undefined);
-    const { default: llmConfigRoutes } = await import('../routes/llm-config');
-    const app = new Hono();
-    app.route('/api/llm', llmConfigRoutes);
-    const res = await app.request('/api/llm/config', {
-      method: 'DELETE',
-      headers: { 'X-User-Id': 'user-1' },
-    });
-    const body = (await res.json()) as any;
-    expect(body.success).toBe(true);
-  });
-
-  it('POST /api/llm/test tests connection', async () => {
-    mockTestConnection.mockResolvedValueOnce({
-      success: true,
-      model: 'gpt-4o',
-      latency_ms: 500,
-      supports_tool_calling: true,
-    });
-    const { default: llmConfigRoutes } = await import('../routes/llm-config');
-    const app = new Hono();
-    app.route('/api/llm', llmConfigRoutes);
-    const res = await app.request('/api/llm/test', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-User-Id': 'user-1',
-      },
-      body: JSON.stringify({
-        base_url: 'https://api.openai.com/v1',
-        api_key: 'sk-test',
-        model_name: 'gpt-4o',
-      }),
-    });
-    const body = (await res.json()) as any;
-    expect(body.success).toBe(true);
-    expect(body.data.latency_ms).toBe(500);
   });
 });
 

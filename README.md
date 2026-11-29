@@ -1,9 +1,14 @@
-# Rationo — AI-Powered Meal Planning App
+# Rationo — Meal Planning App
 
-**Open-source · Self-hosted · Bring-your-own LLM**
+**Open-source · Self-hosted · Agent-ready**
 
-Rationo is an AI meal planning assistant. You bring your own LLM (OpenAI, Ollama, Groq, etc.),
-and Rationo handles recipe discovery, nutrition validation, and meal plan organization.
+Rationo is a meal planner. You create recipes by hand or import them, place them
+into a date/slot grid, and get a shopping list with nutrition rolled up from the
+plan. Recipe search and nutrition validation use optional external APIs.
+
+There is no built-in LLM and no chat UI: an agent (OpenClaw, Claude Desktop,
+Cursor, …) drives Rationo over MCP instead. The MCP layer is not built yet — see
+`docs/mcp-strategy.md` and `docs/llm-agent-contract.md`.
 
 ---
 
@@ -13,37 +18,34 @@ and Rationo handles recipe discovery, nutrition validation, and meal plan organi
 ┌──────────────────────────────────────────────────────┐
 │                   Web (Next.js 15)                    │
 │  ┌──────────┐  ┌──────────┐  ┌──────────────────┐   │
-│  │ Chat Tab │  │ Recipes  │  │ Meal Plan Tab    │   │
-│  │ (SSE)    │  │ Tab      │  │ (Timeline + DnD) │   │
+│  │ Planner  │  │ Recipes  │  │ Plan Detail      │   │
+│  │ (grid)   │  │ (CRUD)   │  │ (+ shopping)     │   │
 │  └────┬─────┘  └────┬─────┘  └────────┬─────────┘   │
 └───────┼──────────────┼────────────────┼───────────────┘
         │              │                │
 ┌───────▼──────────────▼────────────────▼───────────────┐
 │                   API (Hono.js)                        │
 │  ┌─────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ │
-│  │ Chat    │ │ Recipe   │ │Validation│ │ Meal     │ │
-│  │ Service │ │ Service  │ │ Pipeline │ │ Plan     │ │
+│  │ Planner │ │ Recipe   │ │Validation│ │ Meal     │ │
+│  │ Service │ │ Search   │ │ Pipeline │ │ Plan     │ │
 │  └────┬────┘ └────┬─────┘ └─────┬────┘ └────┬─────┘ │
-│       │           │             │           │        │
-│  ┌────▼───────────▼─────────────▼───────────▼──────┐ │
-│  │            LLM Provider Service                   │ │
-│  │         (OpenAI-compatible router)                │ │
-│  └───────────────────┬──────────────────────────────┘ │
-└──────────────────────┼────────────────────────────────┘
-                       │
-               ┌───────▼────────┐
-               │   User's LLM   │
-               │  (OpenAI API,  │
-               │   Ollama, etc) │
-               └────────────────┘
+└───────┼───────────┼─────────────┼───────────┼─────────┘
+        │           │             │           │
+        │     ┌─────▼──────┐  ┌───▼──────┐    │
+        │     │ Spoonacular│  │ USDA /   │    │
+        │     │ /TheMealDB │  │ Edamam   │    │
+        │     └────────────┘  └──────────┘    │
+        └──────────────► PostgreSQL ◄─────────┘
 ```
+
+Agents (future): `Agent (MCP client) → rationo-mcp → this REST API`.
 
 ### Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
-| Frontend | Next.js 15 (App Router), React 19, Zustand, Tailwind CSS 4 |
-| Backend | Hono.js (Node.js), Vercel AI SDK |
+| Frontend | Next.js 15 (App Router), React 19, Tailwind CSS 4 |
+| Backend | Hono.js (Node.js) |
 | Database | PostgreSQL 16 + Drizzle ORM |
 | Cache | Redis 7 (optional — app degrades gracefully) |
 | Queue | BullMQ (optional — for batch validation) |
@@ -55,7 +57,8 @@ and Rationo handles recipe discovery, nutrition validation, and meal plan organi
 ## Prerequisites
 
 - **Docker** and **Docker Compose** (v2, included with Docker Desktop)
-- **An LLM API key** — OpenAI, Groq, Together AI, Ollama (local), or any OpenAI-compatible endpoint
+
+Nothing else. No LLM key, no Node.js on the host.
 
 > No Node.js, npm, or any other runtime is needed on your host. Everything runs in containers.
 
@@ -86,22 +89,13 @@ cd rationo
 cp .env.example .env
 ```
 
-Edit `.env` with your settings. At minimum:
-
-```
-ENCRYPTION_KEY=<run: openssl rand -hex 32>
-LLM_DEFAULT_API_KEY=sk-your-openai-key
-LLM_DEFAULT_MODEL=gpt-4o
-```
+Every variable in `.env` is optional — the app starts with an empty config and
+degrades gracefully.
 
 Full env reference:
 
 | Variable | Required | Purpose |
 |----------|----------|---------|
-| `ENCRYPTION_KEY` | Yes | AES-256-GCM key (64 hex chars) for encrypting user API keys |
-| `LLM_DEFAULT_API_KEY` | No | Default LLM key if user hasn't configured their own |
-| `LLM_DEFAULT_BASE_URL` | No | Default LLM base URL |
-| `LLM_DEFAULT_MODEL` | No | Default model name |
 | `SPOONACULAR_API_KEY` | No | Recipe database search |
 | `USDA_FDC_API_KEY` | No | Nutrition validation (primary source) |
 | `EDAMAM_APP_ID` | No | Nutrition validation fallback |
@@ -132,9 +126,8 @@ docker compose -f docker/docker-compose.yml up -d postgres redis
 docker compose -f docker/docker-compose.yml run --rm app sh -c "cd packages/database && npx drizzle-kit push"
 ```
 
-This creates 11 tables: `users`, `user_profiles`, `user_llm_configs`,
-`chat_sessions`, `chat_messages`, `recipes`, `meal_plans`, `meal_plan_items`,
-`shopping_list_items`, `nutrition_cache`, `recipe_cache`.
+This creates 8 tables: `users`, `user_profiles`, `recipes`, `meal_plans`,
+`meal_plan_items`, `shopping_list_items`, `nutrition_cache`, `recipe_cache`.
 
 #### 5. Seed a dev user
 
@@ -159,27 +152,20 @@ The API runs on **port 3001** and the Web UI on **port 3000**.
 
 #### 7. Open the app
 
-1. Open **http://localhost:3000** in your browser
-2. Enter your LLM provider details (e.g., `https://api.openai.com/v1`, `sk-...`, `gpt-4o`)
-3. Click "Test Connection" to verify, then "Save & Continue"
-
-> **Ollama users**: Use `http://host.docker.internal:11434/v1` as the base URL
-> (Docker can't reach `localhost` on the host by default).
+Open **http://localhost:3000** — it redirects to the planner. No setup wizard,
+no API key prompt.
 
 ---
 
 ## Testing the Full Flow
 
-Once the app loads, the end-to-end workflow is:
+The end-to-end workflow is:
 
-1. **Chat** — Describe your meal preferences ("I want high-protein meals for 5 days")
-2. **Recipe suggestions** — The AI uses `search_recipes` tool to find real recipes
-3. **Recipe review** — Switch to "Recipes" tab to see collected recipes
-4. **Validate** — Click "Validate" on each recipe to check nutrition against USDA/Edamam
-5. **Plan** — Click "Start Planning" when ready, ask the AI to create a schedule
-6. **Preview** — The proposed plan appears as a card in Chat; click "Apply Plan"
-7. **Edit** — Switch to "Meal Plan" tab to drag-drop, right-click for context menu
-8. **Finalize** — Click "Finalize Plan", confirm, and you're redirected to the saved plan
+1. **Recipes** — Create a recipe by hand (title, ingredients, instructions) or search one
+2. **Plan** — Create a plan for a date range, then place recipes into (date, slot) cells
+3. **Adjust** — Move or remove meals; one meal per (plan, day, slot) is enforced
+4. **Shopping list** — Regenerate it from the plan; checked items survive regeneration
+5. **Nutrition** — Validate ingredients against USDA/Edamam to replace claimed values
 
 ---
 
@@ -189,9 +175,8 @@ The app degrades gracefully if APIs are missing:
 
 | API | Purpose | Without it |
 |-----|---------|-----------|
-| User's LLM | AI conversation engine | App won't start |
 | Spoonacular | Recipe database search | Falls back to TheMealDB |
-| TheMealDB | Recipe database fallback | AI generates recipes (marked as AI) |
+| TheMealDB | Recipe database fallback | Search returns empty |
 | USDA FDC | Nutrition validation primary | Falls back to Edamam |
 | Edamam | Nutrition validation fallback | Validation shows "no source" |
 | Redis | Caching + BullMQ queue | Cache disabled, sync validation only |
@@ -205,19 +190,18 @@ rationo/
 ├── apps/
 │   ├── api/                # Hono.js API server
 │   │   └── src/
-│   │       ├── llm/        # LLM provider, tools, system prompt
+│   │       ├── planner/    # Planner service, shopping list, validation
 │   │       ├── routes/     # HTTP route handlers
-│   │       ├── services/   # Business logic (chat, validation, queue)
-│   │       ├── utils/      # Cache, encryption, parsers, API clients
+│   │       ├── services/   # Business logic (profile, plans, validation, queue)
+│   │       ├── utils/      # Cache, parsers, API clients
 │   │       ├── middleware/  # Auth, logging, error handling
 │   │       ├── types/      # Zod validation schemas
 │   │       └── index.ts    # Entry point (migrations + server start)
 │   └── web/                # Next.js 15 frontend
 │       └── src/
-│           ├── app/        # Pages (profile, settings, meal-plans)
-│           ├── components/ # UI components (chat, recipes, meal-plan)
-│           ├── stores/     # Zustand state management
-│           └── lib/        # API client
+│           ├── app/        # Pages (planner, profile, auth)
+│           ├── components/ # Shared UI components
+│           └── lib/        # API clients (planner, profile, http)
 ├── packages/
 │   ├── database/           # Drizzle schema + migration runner
 │   │   ├── src/
@@ -274,17 +258,14 @@ via the `app` service:
 docker compose -f docker/docker-compose.yml run --rm app sh -c "cd packages/database && npx drizzle-kit push"
 ```
 
-### "Recipe not found in context during finalization"
+### Search returns no recipes
 
-This warning is logged when a meal plan references a recipe ID that isn't in the session
-context. Occurs if recipes were removed from context before finalizing. The system
-skips those meal slots.
+`/api/recipes/search` needs `SPOONACULAR_API_KEY` for full search; without it the
+TheMealDB fallback handles plain name lookups only.
 
-### LLM connection test fails
+### Validation shows "no source"
 
-Verify your API key and base URL. For Ollama locally, use:
-- Base URL: `http://host.docker.internal:11434/v1` (Docker) or `http://localhost:11434/v1`
-- Model: `llama3` or whatever model you have pulled
+Neither `USDA_FDC_API_KEY` nor `EDAMAM_APP_ID`/`EDAMAM_APP_KEY` is configured.
 
 ---
 

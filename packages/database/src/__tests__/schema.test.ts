@@ -5,9 +5,6 @@ describe('@rationo/database schema', () => {
     const mod = await import('../schema');
     expect(mod.users).toBeDefined();
     expect(mod.userProfiles).toBeDefined();
-    expect(mod.userLlmConfigs).toBeDefined();
-    expect(mod.chatSessions).toBeDefined();
-    expect(mod.chatMessages).toBeDefined();
     expect(mod.recipes).toBeDefined();
     expect(mod.mealPlans).toBeDefined();
     expect(mod.mealPlanItems).toBeDefined();
@@ -17,7 +14,7 @@ describe('@rationo/database schema', () => {
     const tableNames = Object.keys(mod).filter(
       (k) => k !== 'getDb' && k !== 'closeDb' && k !== 'runMigration',
     );
-    expect(tableNames).toHaveLength(11);
+    expect(tableNames).toHaveLength(8);
   });
 
   it('recipes table is owned by a user', async () => {
@@ -58,27 +55,6 @@ describe('@rationo/database schema', () => {
     expect(columns).toContain('mealsPerDay');
   });
 
-  it('userLlmConfigs table has encryption columns', async () => {
-    const { userLlmConfigs } = await import('../schema');
-    const columns = Object.keys(userLlmConfigs);
-    expect(columns).toContain('apiKeyEncrypted');
-    expect(columns).toContain('apiKeyNonce');
-    expect(columns).toContain('apiKeyTag');
-    expect(columns).toContain('baseUrl');
-    expect(columns).toContain('modelName');
-  });
-
-  it('chatSessions table has context column', async () => {
-    const { chatSessions } = await import('../schema');
-    const columns = Object.keys(chatSessions);
-    expect(columns).toContain('context');
-    expect(columns).toContain('status');
-    expect(columns).toContain('llmConfigId');
-    expect(columns).toContain('planStartDate');
-    expect(columns).toContain('planEndDate');
-    expect(columns).toContain('metadata');
-  });
-
   it('mealPlanItems table has slot and serving columns', async () => {
     const { mealPlanItems } = await import('../schema');
     const columns = Object.keys(mealPlanItems);
@@ -107,7 +83,6 @@ describe('@rationo/database schema', () => {
     expect(columns).toContain('nutritionClaimed');
     expect(columns).toContain('nutritionValidated');
     expect(columns).toContain('sourceType');
-    expect(columns).toContain('isLlmGenerated');
     expect(columns).toContain('ingredients');
     expect(columns).toContain('instructions');
   });

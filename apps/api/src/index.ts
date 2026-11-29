@@ -11,8 +11,6 @@ import { connectRedis } from './utils/cache.js';
 import { startValidationWorker } from './services/validation-queue.js';
 import { runMigration } from '@rationo/database';
 import profileRoutes from './routes/profile.js';
-import llmConfigRoutes from './routes/llm-config.js';
-import chatRoutes from './routes/chat.js';
 import recipeRoutes from './routes/recipes.js';
 import validationRoutes from './routes/validation.js';
 import mealPlanRoutes from './routes/meal-plans.js';
@@ -42,7 +40,6 @@ app.use('/api/*', authMiddleware);
 app.use('/api/*', provisionUserMiddleware);
 
 // Rate limiting for expensive routes (per authenticated user).
-app.use('/api/chat/*', rateLimit({ windowMs: 60_000, max: 60, keyPrefix: 'chat' }));
 app.use('/api/validation/*', rateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'validation' }));
 app.use('/api/recipes/*', rateLimit({ windowMs: 60_000, max: 60, keyPrefix: 'recipes' }));
 app.use('/api/planner/*', rateLimit({ windowMs: 60_000, max: 120, keyPrefix: 'planner' }));
@@ -52,8 +49,6 @@ app.use('/api/planner/*', idempotency());
 
 // API routes
 app.route('/api/profile', profileRoutes);
-app.route('/api/llm', llmConfigRoutes);
-app.route('/api/chat', chatRoutes);
 app.route('/api/recipes', recipeRoutes);
 app.route('/api/validation', validationRoutes);
 app.route('/api/meal-plans', mealPlanRoutes);

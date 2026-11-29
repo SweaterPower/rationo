@@ -127,10 +127,10 @@ services:
 volumes:
   pgdata:
   next_cache:
-  # Workspace-local node_modules. npm hoists most deps to the root, but some
-  # packages (e.g. @ai-sdk/openai) stay nested in apps/*/node_modules because of
-  # version conflicts. The bind mount of the repo over /app hides them, so each
-  # directory gets its own volume seeded from the image.
+  # Workspace-local node_modules. npm hoists most deps to the root, but packages
+  # with conflicting versions stay nested in apps/*/node_modules. The bind mount
+  # of the repo over /app hides them, so each directory gets its own volume
+  # seeded from the image.
   # After changing dependencies: docker compose down -v && docker compose up -d
   api_node_modules:
   web_node_modules:

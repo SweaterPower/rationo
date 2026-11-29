@@ -1,43 +1,10 @@
-export type SessionStatus = 'suggesting_recipes' | 'planning' | 'completed' | 'archived';
-export type SourceType = 'spoonacular' | 'themealdb' | 'url_extracted' | 'llm_generated';
+export type SourceType = 'spoonacular' | 'themealdb' | 'url_extracted' | 'manual';
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack_1' | 'snack_2';
 export type ValidationSource = 'usda' | 'edamam';
 export type ConfidenceLevel = 'high' | 'medium' | 'low';
 export type RecipeStatus = 'pending' | 'validated' | 'failed';
 export type CacheType = 'search' | 'detail' | 'extracted';
 export type MealPlanStatus = 'active' | 'archived';
-export type MessageRole = 'user' | 'assistant' | 'tool_call' | 'tool_result' | 'system';
-export type ProviderType = 'openai-compatible';
-
-export interface ParsedRecipe {
-  id: string;
-  title: string;
-  source: SourceType;
-  source_id?: string;
-  source_url?: string;
-  servings: number;
-  prep_time: number;
-  cook_time: number;
-  calories: number;
-  protein: string;
-  fat: string;
-  carbs: string;
-  tags: string[];
-  ingredients: string[];
-  instructions: string[];
-  nutritionValidated?: {
-    calories: number;
-    protein: number;
-    fat: number;
-    carbs: number;
-    fiber: number;
-    sugar: number;
-    sodium: number;
-    source: ValidationSource;
-    confidence: ConfidenceLevel;
-  };
-  status: RecipeStatus;
-}
 
 export interface MealSlotEntry {
   date: string;
@@ -55,48 +22,6 @@ export interface TentativeMealPlan {
   start_date: string;
   end_date: string;
   days: MealPlanDay[];
-}
-
-export interface SessionContext {
-  phase: 'suggesting_recipes' | 'planning';
-  recipeCounter: number;
-  recipes: Record<string, ParsedRecipe>;
-  tentativePlan: TentativeMealPlan | null;
-  appliedPlan: TentativeMealPlan | null;
-}
-
-export interface TabState {
-  activeTab: 'chat' | 'recipes' | 'meal-plan';
-  recipesEnabled: boolean;
-  mealPlanEnabled: boolean;
-}
-
-export interface SessionResponse {
-  id: string;
-  status: SessionStatus;
-  context: SessionContext;
-  tabState: TabState;
-}
-
-export interface LlmConfig {
-  id?: string;
-  provider: ProviderType;
-  base_url: string;
-  model_name: string;
-  max_tokens: number;
-  temperature: number;
-}
-
-export interface LlmConfigWithKey extends LlmConfig {
-  api_key: string;
-}
-
-export interface LlmTestResult {
-  success: boolean;
-  model?: string;
-  latency_ms?: number;
-  supports_tool_calling?: boolean;
-  error?: string;
 }
 
 export interface NutritionComparison {
@@ -157,7 +82,6 @@ export interface RecipeDetail {
     fat: number;
     carbs: number;
   };
-  is_llm_generated: boolean;
 }
 
 export interface UserProfile {
@@ -176,36 +100,4 @@ export interface ApiResponse<T> {
   success: boolean;
   data?: T;
   error?: string;
-}
-
-export interface RecipeBlock {
-  id: string;
-  title: string;
-  source: SourceType;
-  source_id?: string;
-  source_url?: string;
-  servings: number;
-  prep_time: number;
-  cook_time: number;
-  calories: number;
-  protein: string;
-  fat: string;
-  carbs: string;
-  tags: string[];
-  ingredients: string[];
-  instructions: string[];
-}
-
-export interface MealPlanBlock {
-  title: string;
-  start_date: string;
-  end_date: string;
-  days: Array<{
-    date: string;
-    meals: Array<{
-      slot: MealSlot;
-      recipe_id: string;
-      servings: number;
-    }>;
-  }>;
 }

@@ -2,61 +2,37 @@
 
 ## 1. Overview
 
-Rationo integrates with **5 external APIs** and **1 internal web scraping module**. Unlike a typical SaaS app, the most critical API — the LLM — is **user-provided**. Every user brings their own LLM endpoint. The other APIs (recipe databases, nutrition) are optional and provided by the app operator.
+Rationo integrates with **4 optional external APIs** and **1 internal recipe
+extraction path**. Nothing is required: with no keys configured the app still
+creates recipes, builds plans, and produces shopping lists.
 
 | API | Who Provides It | Data Flow | Required? |
 |-----------------|-----------------|-----------|-----------|
-| User's LLM | User | User configures in settings, stored encrypted, used for chat | Yes |
-| Spoonacular | App (env) | Server-side API calls for recipe search | No |
-| TheMealDB | App (env) | Server-side API calls for recipe fallback | No |
+| Spoonacular | App (env) | Server-side API calls for recipe search and URL extraction | No |
+| TheMealDB | App (env) | Server-side API calls for the search fallback | No |
 | USDA FDC | App (env) | Server-side API calls for nutrition validation | No |
 | Edamam | App (env) | Server-side API calls for nutrition fallback | No |
-| Web Scraper | App (infra) | Internal module, no external service | No |
+
+There is no LLM integration in this app. Agents reach Rationo over MCP
+(`docs/mcp-strategy.md`), and the MCP server holds any model credentials — not
+Rationo.
 
 ## 2. API Key Management
 
-- All keys stored server-side in environment variables (`.env`) for Spoonacular, USDA, Edamam
-- LLM API key is per-user, stored encrypted in PostgreSQL (AES-256-GCM)
+- All keys live server-side in environment variables (`.env`)
 - Never send any API key to the client under any circumstances
-- Key rotation supported via fallback keys per service
+- Agent credentials (future) live in the MCP server's secret store, never in a
+  prompt and never in this database
 - Rate limit status tracked in Redis per API key
 
-## 3. LLM Provider Integration (User-Provided)
+## 3. Degradation Matrix
 
-This is the **only required API** for the app to function. The user brings their own.
-
-### How It Works
-- User enters their LLM endpoint details in the app settings UI
-- Details stored encrypted in `user_llm_configs` table
-- On chat session creation, the app decrypts the config and creates an OpenAI-compatible client
-- The Vercel AI SDK handles streaming, tool calling, and error handling
-
-### Configuration Fields
-| Field | Example | Notes |
-|-------|---------|-------|
-| base_url | https://api.openai.com/v1 | Any OpenAI-compatible endpoint |
-| api_key | sk-... | Encrypted at rest |
-| model_name | gpt-4o, llama-3.1-70b, claude-3-opus | Model available at the endpoint |
-| max_tokens | 4096 | Max tokens per response |
-| temperature | 0.7 | Response randomness |
-
-### Supported Providers (OpenAI-compatible)
-- OpenAI, Azure OpenAI, Ollama, vLLM, Groq, Together AI, Fireworks AI, Perplexity, DeepSeek, any custom proxy
-
-### Connection Testing
-- POST /api/llm/test sends a minimal chat completion request
-- Returns: success bool, latency, model name, tool calling support
-- Tool calling support critical — app depends on it for recipe search
-
-### Security
-- API key encrypted with AES-256-GCM using app-wide ENCRYPTION_KEY from .env
-- On GET /api/llm/config, the key field is masked (sk-...XXXX)
-- Active chat sessions snapshot the LLM config ID — changing config mid-session won't break it
-
-### Fallback Chain
-1. User's configured LLM (from DB)
-2. Environment default LLM (LLM_DEFAULT_* vars in .env)
-3. Error: "No LLM configured" prompt shown to user
+| Missing configuration | Effect |
+|---|---|
+| No `SPOONACULAR_API_KEY` | Recipe search falls back to TheMealDB; URL extraction unavailable |
+| No `THEMEALDB_API_KEY` | Search returns an empty list instead of results |
+| No USDA/Edamam keys | Validation returns "no source" instead of numbers |
+| No Redis | Cache and batch validation unavailable; single validation still works |
 
 ## 4. Spoonacular Integration (Primary Recipe Source)
 
@@ -75,8 +51,8 @@ This is the **only required API** for the app to function. The user brings their
 ### Fallback Strategy
 1. Try `complexSearch` with user's filters
 2. If points exhausted or 0 results: Try TheMealDB
-3. If still 0: Try `extract` or web scrape from user's suggested URL
-4. Last resort: LLM generates recipe with `is_llm_generated: true` badge
+3. If still 0: try `extract` when the user supplied a URL
+4. Otherwise return an empty list — Rationo never fabricates a recipe
 
 ## 5. USDA FDC Integration (Primary Nutrition)
 
@@ -172,7 +148,7 @@ Edamam charges monthly licensing per recipe. Use ETags to avoid re-analysis char
    - JSON-LD structured data (schema.org/Recipe)
    - Microdata / RDFa
    - HTML heuristics (ingredient lists, step-by-step instructions)
-3. If all fail: return null -> LLM fallback
+3. If all fail: return null — the caller surfaces "could not extract" to the user
 
 ### Target Markup
 - Schema.org Recipe JSON-LD: `<script type="application/ld+json">`

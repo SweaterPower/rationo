@@ -1,39 +1,53 @@
-# Rationo — AI-Powered Meal Planning App
+# Rationo — Documentation
 
-**Open-source · Self-hosted · Bring-your-own LLM**
+**Open-source · Self-hosted · Agent-ready**
 
 ## Overview
 
-Rationo is an AI-assisted meal planning application that combines LLM-driven recipe creativity with real-world nutritional validation. Users engage in a conversational interface with an AI to design meal plans for any time period. The AI suggests recipes grounded in real data (via web search, recipe databases, and scraped content), validates nutritional claims through public APIs, and then finalizes the plan into a persistent meal-plan object.
+Rationo is a meal planner you host yourself. You keep a library of recipes,
+place them into a plan grid (day × slot), and get a shopping list plus nutrition
+totals computed from real API data. Nothing in the app calls a language model and
+no model key is stored here.
 
-### Core Philosophy
+### Core philosophy
 
-- **Open source, self-hosted**: You own your data and your AI. No third-party lock-in.
-- **Bring your own LLM**: Users configure their own OpenAI-compatible LLM endpoint — API key, base URL, model name. The app uses whatever model you bring.
-- **AI creativity + factual grounding**: Let the LLM be creative about meal combinations, cuisines, and variety — but don't let it hallucinate recipes or nutritional data.
-- **Validation before commitment**: Every recipe suggested by the AI is validated against real nutritional data before being accepted into a plan.
-- **User in control**: The user sees both the AI's creative suggestions and the factual nutritional data, then makes the final decision.
+- **Open source, self-hosted**: your data, your infrastructure.
+- **No hidden model.** The app holds no LLM credentials. An agent drives it over
+  MCP once that layer exists (`docs/mcp-strategy.md`).
+- **Nothing invented.** A recipe is either yours or came from a named search
+  source. Nutrition is either validated or explicitly labelled unvalidated.
+- **Degrade, don't block.** Missing API keys reduce features; they never stop you
+  from planning.
 
-## Key Features
+## Key features
 
-- **AI Chat Interface**: Conversational UI where the user describes preferences, dietary needs, time period, and goals
-- **AI Memory**: Session-aware AI that references user profile settings (dietary restrictions, allergies, macros goals, cuisine preferences)
-- **Bring-Your-Own-LLM**: User configures any OpenAI-compatible API endpoint + model. LiteLLM under the hood for future provider expansion.
-- **Recipe Source Grounding**: AI prioritizes real recipes via web search + scraping; only falls back to LLM-generated recipes when no real source is found
-- **Recipe Selection**: User picks which AI-suggested meals/recipes to include in their plan
-- **Nutritional Validation**: Each selected recipe is validated against a public nutrition API (USDA FoodData Central primary, Edamam fallback)
-- **Validation Results in Chat**: Real nutritional data appears back in the chat UI so the user can compare AI claims vs reality
-- **Plan Finalization**: On user confirmation, the AI session concludes, and a persisted Meal Plan entity is created
-- **User Profile Settings**: Persistent user preferences — allergies, macros targets, cuisine preferences, calorie limits
-- **Self-Hosted**: Docker Compose deployment. PostgreSQL, Redis, all services run locally.
+- **Recipes**: create by hand, edit, soft delete, or import from a search result
+- **Plans**: date range, day × slot grid, one live meal per cell
+- **Shopping list**: derived from the plan, regeneration keeps checked lines
+- **Nutrition validation**: USDA FDC primary, Edamam fallback, claimed vs actual
+- **Profile**: dietary restrictions, allergies, dislikes, cuisines, macros
+- **Concurrency safety**: optimistic versioning and idempotency keys on mutations
+- **Self-hosted**: Docker Compose, PostgreSQL, optionally Redis
 
-## Project Status
+## Project status
 
-**Phase:** Core implementation complete. The full architecture (chat, recipe grounding,
-validation, meal-plan finalization, self-hosting) is implemented; focus is on upstream
-reliability, edge-case hardening, and end-to-end validation.
+Core planner implementation complete and tested. The built-in chat assistant and
+its LLM provider configuration were removed; the migration
+`0007_drop_llm_chat` handles existing databases. Next milestone is the MCP
+server.
 
-This document describes the original design intent. During implementation some decisions
-evoked from it — notably the LLM provider supports **OpenAI-compatible endpoints only**
-(no Anthropic/Google), which is a deliberate choice for personal self-hosting. Where the
-code intentionally diverges from this document, the code is authoritative.
+## Documents
+
+| File | Contents |
+|---|---|
+| `architecture.md` | components, data flow, agent layer, data-integrity rules |
+| `technical-specification.md` | stack, data model, endpoints, env vars |
+| `PRD.md` | product intent, user stories, functional requirements |
+| `ux-flow.md` | planner UI flows and rules |
+| `glossary.md` | domain terms |
+| `api-integration-strategy.md` | external APIs and degradation |
+| `implementation-roadmap.md` | delivered phases and next steps |
+| `mcp-strategy.md` | planned MCP server design |
+| `llm-agent-contract.md` | contract an agent operates under |
+
+Setup and Docker instructions live in the repository `README.md` and `AGENTS.md`.

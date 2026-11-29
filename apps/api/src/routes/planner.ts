@@ -16,9 +16,9 @@ import {
 /**
  * Planner API — the non-AI path to recipes, meal plans and shopping lists.
  *
- * Deliberately independent from `/api/chat/*`: no chat session, no LLM, no
- * structured-data parsing. An AI assistant can later be layered on top and
- * write through these same tables.
+ * The whole surface is self-contained: no chat session and no external model.
+ * An agent can later be layered on top over MCP and write through these same
+ * tables.
  */
 const router = new Hono<{ Variables: { userId: string } }>();
 const planner = new PlannerService();
