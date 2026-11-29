@@ -1,0 +1,194 @@
+import type { RationoConfig } from './config.js';
+
+/**
+ * Typed failure from the Rationo REST API.
+ *
+ * `code` follows the mapping in `docs/mcp-strategy.md` §7 so an agent can
+ * branch on it without parsing prose. Secrets (auth headers, stack traces) are
+ * never copied into the message.
+ */
+export type RationoErrorCode =
+  | 'invalid_params'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'already_exists'
+  | 'rate_limited'
+  | 'internal_error'
+  | 'network_error';
+
+export class RationoApiError extends Error {
+  readonly code: RationoErrorCode;
+  readonly status: number;
+  readonly details?: unknown;
+
+  constructor(code: RationoErrorCode, message: string, status: number, details?: unknown) {
+    super(message);
+    this.name = 'RationoApiError';
+    this.code = code;
+    this.status = status;
+    this.details = details;
+  }
+
+  /** Stable, secret-free shape returned to the agent as tool error content. */
+  toToolError(): {
+    ok: false;
+    error: { code: RationoErrorCode; message: string; status: number; details?: unknown };
+  } {
+    return {
+      ok: false,
+      error: {
+        code: this.code,
+        message: this.message,
+        status: this.status,
+        ...(this.details === undefined ? {} : { details: this.details }),
+      },
+    };
+  }
+}
+
+const CODE_BY_STATUS: Record<number, RationoErrorCode> = {
+  400: 'invalid_params',
+  401: 'unauthorized',
+  403: 'forbidden',
+  404: 'not_found',
+  422: 'invalid_params',
+  429: 'rate_limited',
+};
+
+function codeForStatus(status: number): RationoErrorCode {
+  if (CODE_BY_STATUS[status]) return CODE_BY_STATUS[status];
+  if (status >= 500) return 'internal_error';
+  return 'invalid_params';
+}
+
+interface ErrorEnvelope {
+  error?: string;
+  message?: string;
+  current?: unknown;
+  your_version?: unknown;
+  existing?: unknown;
+  retry_after_seconds?: unknown;
+}
+
+/** Turn a non-2xx body into a typed error without leaking internals. */
+function toApiError(status: number, body: unknown, retryAfter?: string | null): RationoApiError {
+  const envelope = (body ?? {}) as ErrorEnvelope;
+  let code = codeForStatus(status);
+
+  if (status === 409) {
+    const kind = typeof envelope.error === 'string' ? envelope.error : '';
+    code = kind === 'duplicate' || kind === 'already_exists' ? 'already_exists' : 'conflict';
+  }
+  if (status >= 500) code = 'internal_error';
+
+  const detailParts: Record<string, unknown> = {};
+  if (envelope.current !== undefined) detailParts.current = envelope.current;
+  if (envelope.your_version !== undefined) detailParts.your_version = envelope.your_version;
+  if (envelope.existing !== undefined) detailParts.existing = envelope.existing;
+  const retryAfterSeconds =
+    envelope.retry_after_seconds ?? (retryAfter ? Number(retryAfter) : undefined);
+  if (retryAfterSeconds !== undefined && !Number.isNaN(Number(retryAfterSeconds))) {
+    detailParts.retry_after_seconds = Number(retryAfterSeconds);
+  }
+
+  // A 5xx body may carry internals (SQL, driver messages): never forward it.
+  let message: string;
+  if (status >= 500) {
+    message = 'Rationo backend error. Try again in a moment.';
+  } else if (status === 401) {
+    message = 'Rationo auth expired or missing: configure RATIONO_AGENT_TOKEN (see R-3.2).';
+  } else {
+    message =
+      [envelope.message, envelope.error]
+        .filter((part) => typeof part === 'string' && part)
+        .join(' — ') || `Rationo API responded with HTTP ${status}.`;
+  }
+
+  return new RationoApiError(
+    code,
+    message,
+    status,
+    Object.keys(detailParts).length > 0 ? detailParts : undefined,
+  );
+}
+
+export interface RationoClientOptions extends RationoConfig {
+  /** Injectable for tests; defaults to the global fetch. */
+  fetchImpl?: typeof fetch;
+}
+
+interface ApiEnvelope<T> {
+  success?: boolean;
+  data?: T;
+  [key: string]: unknown;
+}
+
+/**
+ * Minimal read-only REST client.
+ *
+ * Deliberately knows nothing about domain rules: it builds a URL, attaches the
+ * credentials from configuration, and unwraps `{success, data}`.
+ */
+export class RationoApiClient {
+  private readonly config: RationoConfig;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: RationoClientOptions) {
+    const { fetchImpl, ...config } = options;
+    this.config = config;
+    this.fetchImpl = fetchImpl ?? fetch;
+  }
+
+  async get<T>(path: string): Promise<T> {
+    const url = `${this.config.apiUrl}${path}`;
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (this.config.agentToken) headers.Authorization = `Bearer ${this.config.agentToken}`;
+    // Dev-mode identity is only sent when no bearer is configured.
+    if (!this.config.agentToken && this.config.userId) headers['X-User-Id'] = this.config.userId;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
+    } catch (error) {
+      const reason = controller.signal.aborted
+        ? `Rationo API did not respond within ${this.config.timeoutMs}ms.`
+        : 'Rationo API is unreachable.';
+      throw new RationoApiError('network_error', reason, 0, {
+        cause: error instanceof Error ? error.name : 'unknown',
+        url: path,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const raw = await response.text();
+    let body: unknown = undefined;
+    if (raw) {
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        body = { message: raw.slice(0, 200) };
+      }
+    }
+
+    if (!response.ok) {
+      throw toApiError(response.status, body, response.headers.get('Retry-After'));
+    }
+
+    const envelope = (body ?? {}) as ApiEnvelope<T>;
+    if (envelope.data === undefined) {
+      throw new RationoApiError(
+        'internal_error',
+        'Rationo API returned an unexpected response shape.',
+        response.status,
+        { url: path },
+      );
+    }
+    return envelope.data;
+  }
+}
