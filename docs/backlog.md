@@ -31,7 +31,7 @@
 
 | id | status | model | depends | scope | accept |
 |----|--------|-------|---------|-------|--------|
-| R-3.1 | review | flash | — | packages/mcp, package.json, tsconfig.json, turbo.json | Пакет `@rationo/mcp` собирается, MCP-сервер отвечает на `initialize` по stdio |
+| R-3.1 | done | flash | — | packages/mcp, package.json, tsconfig.json, turbo.json | Пакет `@rationo/mcp` собирается, MCP-сервер отвечает на `initialize` по stdio |
 | R-3.3 | todo | flash | R-3.1 | packages/mcp | Read-tools: list/get recipes, list/get plans, shopping list — работают против живого API |
 | R-3.4 | todo | flash | R-3.3 | packages/mcp | Write-tools: create/update recipe, create plan, place/move/remove item |
 | R-3.5 | todo | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
@@ -61,3 +61,5 @@
 
 - 2026-11-29 20:50 UTC · R-I1 · blocked · Вопрос хозяину: разрешить правку docker/Dockerfile (COPY packages/*/package.json вместо поимённого списка)? Предложение смены R-3.1; до аппрува задача не берётся.
 - 2026-11-29 21:02 UTC · R-I1 · done · Хозяин разрешил. Сделано вне очереди оркестратором: Dockerfile получил поимённый COPY для packages/mcp (wildcard-вариант смены неверен — Docker склеивает бейзнеймы манифестов), дубль SDK из корневого package.json убран, lock пересобран. Образ пересобран, node_modules-тома пересозданы, стек жив, гейты зелёные, MCP handshake отвечает. Исключение из правила "done ставит ревьюер" — задача по аппруву хозяина исполнена напрямую.
+- 2026-11-29 22:15 UTC · R-3.1 · review → done · Ревью 7cf2c82: контракты (`llm-agent-contract.md`, `architecture.md` §8) не нарушены, tools намеренно не объявлены до R-3.3; тесты на handshake/пустой capability/-32601 есть; scope не превышен (lock и docs/decisions.md — разрешённые сопутствующие правки). Гейты lint/format/typecheck/test/build зелёные, `initialize` по stdio проверен вживую.
+- 2026-11-29 22:15 UTC · R-3.1 · заметка · Не блокирует: `packages/mcp/package.json` просит `zod@^3.24.0`, а peer SDK требует `^3.25`; lock пинит 3.25.76, но диапазон стоит сузить при работах в R-3.3.
