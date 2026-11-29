@@ -31,7 +31,7 @@
 
 | id | status | model | depends | scope | accept |
 |----|--------|-------|---------|-------|--------|
-| R-3.1 | todo | flash | — | packages/mcp, package.json, tsconfig.json, turbo.json | Пакет `@rationo/mcp` собирается, MCP-сервер отвечает на `initialize` по stdio |
+| R-3.1 | review | flash | — | packages/mcp, package.json, tsconfig.json, turbo.json | Пакет `@rationo/mcp` собирается, MCP-сервер отвечает на `initialize` по stdio |
 | R-3.3 | todo | flash | R-3.1 | packages/mcp | Read-tools: list/get recipes, list/get plans, shopping list — работают против живого API |
 | R-3.4 | todo | flash | R-3.3 | packages/mcp | Write-tools: create/update recipe, create plan, place/move/remove item |
 | R-3.5 | todo | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
@@ -54,3 +54,7 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-29 20:12 UTC · R-3.1 · doing → review · Пакет `@rationo/mcp` создан: `createServer()` + stdio entrypoint, пакет собирается в `dist`, handshake `initialize` проверен живым MCP-клиентом по stdio (serverInfo `rationo-mcp@0.1.0`).
+- 2026-11-29 20:12 UTC · R-3.1 · заметка · `@modelcontextprotocol/sdk` добавлен и в корневой `package.json`: `docker/Dockerfile` копирует манифесты воркспейсов поимённо, иначе новый пакет не получает зависимости в контейнере. Стоит отдельной задачей перенести Dockerfile на `COPY packages/*/package.json`.
+
