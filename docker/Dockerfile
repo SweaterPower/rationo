@@ -8,6 +8,10 @@ COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/shared/package.json packages/shared/
 COPY packages/database/package.json packages/database/
+COPY packages/mcp/package.json packages/mcp/
+# NOTE: a `packages/*/package.json` wildcard cannot replace these lines — Docker
+# COPY flattens multi-source globs to the destination basename. Keep one line
+# per workspace package.
 RUN npm ci --include-workspace-root
 
 # Dev: source code is mounted at runtime via volume.
