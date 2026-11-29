@@ -5,6 +5,7 @@ import { pinoLogger } from './middleware/logger.js';
 import { authMiddleware } from './middleware/auth.js';
 import { provisionUserMiddleware } from './middleware/provision-user.js';
 import { rateLimit } from './middleware/rate-limit.js';
+import { idempotency } from './middleware/idempotency.js';
 import { errorHandler } from './middleware/error.js';
 import { connectRedis } from './utils/cache.js';
 import { startValidationWorker } from './services/validation-queue.js';
@@ -44,6 +45,10 @@ app.use('/api/*', provisionUserMiddleware);
 app.use('/api/chat/*', rateLimit({ windowMs: 60_000, max: 60, keyPrefix: 'chat' }));
 app.use('/api/validation/*', rateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'validation' }));
 app.use('/api/recipes/*', rateLimit({ windowMs: 60_000, max: 60, keyPrefix: 'recipes' }));
+app.use('/api/planner/*', rateLimit({ windowMs: 60_000, max: 120, keyPrefix: 'planner' }));
+
+// Idempotent retries for mutating planner calls when a key is supplied.
+app.use('/api/planner/*', idempotency());
 
 // API routes
 app.route('/api/profile', profileRoutes);
