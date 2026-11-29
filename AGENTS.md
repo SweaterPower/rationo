@@ -93,18 +93,19 @@ rationo/
 
 ## Database Schema (`packages/database/src/schema.ts`)
 
-10 tables via Drizzle ORM + PostgreSQL 16:
+11 tables via Drizzle ORM + PostgreSQL 16:
 
 | Table | Key Columns | Notes |
 |-------|------------|-------|
 | `users` | id, email, name, clerkId | Users |
 | `user_profiles` | userId (FK, unique), dietaryRestrictions[], allergies[], dislikedIngredients[], preferredCuisines[], dailyCalorieTarget, proteinPct, fatPct, carbPct, mealsPerDay | 1:1 with users |
-| `user_llm_configs` | userId (FK, unique), provider, baseUrl, apiKeyEncrypted, apiKeyNonce, apiKeyTag, modelName, maxTokens, temperature | Encrypted API key at rest (AES-256-GCM) |
+| `user_llm_configs` | userId (FK), provider, baseUrl, apiKeyEncrypted, apiKeyNonce, apiKeyTag, modelName, maxTokens, temperature, deletedAt | Encrypted API key at rest (AES-256-GCM); one live config per user (partial unique) |
 | `chat_sessions` | userId, llmConfigId, status, planStartDate, planEndDate, context (JSONB) | Session lifecycle tracked via context JSONB |
 | `chat_messages` | sessionId (FK), role, content, toolCalls (JSONB) | Message history for LLM context |
-| `recipes` | sourceId, sourceType, sourceUrl, title, ingredients (JSONB), instructions[], nutritionClaimed (JSONB), nutritionValidated (JSONB), isLlmGenerated | Canonical recipe store |
-| `meal_plans` | userId, chatSessionId, title, startDate, endDate, status, dailyNutritionTotals (JSONB), totalNutrition (JSONB) | One plan per finalized session |
-| `meal_plan_items` | mealPlanId, recipeId, date, mealSlot, servingsPlanned, notes | Junction table linking plans to recipes |
+| `recipes` | userId (nullable), sourceId, sourceType, sourceUrl, title, ingredients (JSONB), instructions[], nutritionClaimed (JSONB), nutritionValidated (JSONB), isLlmGenerated, version, deletedAt | Canonical recipe store |
+| `meal_plans` | userId, chatSessionId, title, startDate, endDate, status, dailyNutritionTotals (JSONB), totalNutrition (JSONB), version, deletedAt | One plan per finalized session |
+| `meal_plan_items` | mealPlanId, recipeId, date, mealSlot, servingsPlanned, notes, deletedAt | Unique per (plan, date, slot) while live |
+| `shopping_list_items` | mealPlanId (FK), name, quantity, unit, category, checked, sortOrder, deletedAt | Derived from plan ingredients; regenerating preserves checked state |
 | `nutrition_cache` | cacheKey (unique), ingredientName, nutritionData (JSONB), source, expiresAt | USDA/Edamam results cache |
 | `recipe_cache` | cacheKey (unique), cacheType, responseData (JSONB), expiresAt | Spoonacular/MealDB search cache |
 

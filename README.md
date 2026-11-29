@@ -132,9 +132,9 @@ docker compose -f docker/docker-compose.yml up -d postgres redis
 docker compose -f docker/docker-compose.yml run --rm app sh -c "cd packages/database && npx drizzle-kit push"
 ```
 
-This creates 10 tables: `users`, `user_profiles`, `user_llm_configs`,
+This creates 11 tables: `users`, `user_profiles`, `user_llm_configs`,
 `chat_sessions`, `chat_messages`, `recipes`, `meal_plans`, `meal_plan_items`,
-`nutrition_cache`, `recipe_cache`.
+`shopping_list_items`, `nutrition_cache`, `recipe_cache`.
 
 #### 5. Seed a dev user
 
