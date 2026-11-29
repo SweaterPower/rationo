@@ -18,7 +18,7 @@ router.get('/', async (c) => {
 router.patch('/', zValidator('json', updateProfileSchema), async (c) => {
   const userId = c.get('userId') as string;
   const data = c.req.valid('json');
-  const profile = await profileService.updateProfile(userId, data as any);
+  const profile = await profileService.updateProfile(userId, data);
   return c.json({ success: true, data: profile });
 });
 
