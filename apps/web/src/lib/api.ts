@@ -1,48 +1,16 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api';
+import { requestJson, API_URL, DEFAULT_DEV_USER_ID, type ApiResult } from './http.js';
+
+export type { ApiResult };
 
 export class ApiClient {
-  private baseUrl: string;
   private userId: string;
 
-  constructor(userId: string = '00000000-0000-4000-a000-000000000001') {
-    this.baseUrl = API_URL;
+  constructor(userId: string = DEFAULT_DEV_USER_ID) {
     this.userId = userId;
   }
 
-  private async request<T>(
-    method: string,
-    path: string,
-    body?: unknown,
-  ): Promise<{ success: boolean; data?: T; error?: string }> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-User-Id': this.userId,
-    };
-
-    let res: Response;
-    try {
-      res = await fetch(`${this.baseUrl}${path}`, {
-        method,
-        headers,
-        body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch (err: any) {
-      return {
-        success: false,
-        error:
-          err?.name === 'TimeoutError'
-            ? 'Request timed out'
-            : `Network error: ${err?.message ?? 'unreachable API'}`,
-      };
-    }
-
-    try {
-      const json = await res.json();
-      return json;
-    } catch {
-      return { success: false, error: `API returned HTTP ${res.status}` };
-    }
+  private request<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
+    return requestJson<T>({ method, path, body, userId: this.userId });
   }
 
   // Profile
@@ -128,7 +96,7 @@ export class ApiClient {
 
     let res: Response;
     try {
-      res = await fetch(`${this.baseUrl}/chat/sessions/${sessionId}/messages`, {
+      res = await fetch(`${API_URL}/chat/sessions/${sessionId}/messages`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ content }),

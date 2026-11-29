@@ -2,10 +2,10 @@
  * Planner API client — the non-AI path.
  *
  * Kept separate from `api.ts` (which is chat/LLM-centric) so the planner UI
- * does not depend on chat concepts. Same base URL and dev auth header.
+ * does not depend on chat concepts. Shares request plumbing via `http.ts`.
  */
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api';
+import { requestJson, DEFAULT_DEV_USER_ID, type ApiResult } from './http.js';
 
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack_1' | 'snack_2';
 
@@ -58,35 +58,13 @@ export interface ShoppingItem {
   sortOrder: number;
 }
 
-export interface ApiResult<T> {
-  success: boolean;
-  data?: T;
-  error?: string;
-}
+export type { ApiResult };
 
 class PlannerClient {
-  private baseUrl = API_URL;
-  private userId = '00000000-0000-4000-a000-000000000001';
+  private userId = DEFAULT_DEV_USER_ID;
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
-    let res: Response;
-    try {
-      res = await fetch(`${this.baseUrl}${path}`, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-User-Id': this.userId,
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch (err: any) {
-      return { success: false, error: `Network error: ${err?.message ?? 'unreachable API'}` };
-    }
-
-    const json = await res.json().catch(() => null);
-    if (!json) return { success: false, error: `API returned HTTP ${res.status}` };
-    return json as ApiResult<T>;
+  private request<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
+    return requestJson<T>({ method, path, body, userId: this.userId });
   }
 
   // ── Recipes ──
