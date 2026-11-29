@@ -15,7 +15,12 @@ describe('normalizeUnit', () => {
 
   it('maps volume units to millilitres', () => {
     expect(normalizeUnit(1, 'cup')).toEqual({ key: 'ml', quantity: 240, display: 'ml' });
-    expect(normalizeUnit(2, 'tbsp')).toEqual({ key: 'ml', quantity: 30, display: 'ml' });
+    expect(normalizeUnit(2, 'l')).toEqual({ key: 'ml', quantity: 2000, display: 'ml' });
+  });
+
+  it('keeps spoons as spoons instead of collapsing to millilitres', () => {
+    expect(normalizeUnit(2, 'tbsp')).toEqual({ key: 'tbsp', quantity: 2, display: 'tbsp' });
+    expect(normalizeUnit(1, 'teaspoon')).toEqual({ key: 'tsp', quantity: 1, display: 'tsp' });
   });
 
   it('keeps countable units separate', () => {
@@ -28,7 +33,7 @@ describe('normalizeUnit', () => {
 
   it('handles missing units and quantities', () => {
     expect(normalizeUnit(null, null)).toEqual({ key: '', quantity: null, display: null });
-    expect(normalizeUnit(null, 'tsp')).toEqual({ key: 'ml', quantity: null, display: 'ml' });
+    expect(normalizeUnit(null, 'tsp')).toEqual({ key: 'tsp', quantity: null, display: 'tsp' });
   });
 });
 

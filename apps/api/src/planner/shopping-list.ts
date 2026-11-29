@@ -70,15 +70,21 @@ const VOLUME_TO_ML: Record<string, number> = {
   l: 1000,
   liter: 1000,
   liters: 1000,
-  tsp: 5,
-  teaspoon: 5,
-  teaspoons: 5,
-  tbsp: 15,
-  tablespoon: 15,
-  tablespoons: 15,
   cup: 240,
   cups: 240,
   c: 240,
+};
+
+// Spoons stay spoons. Collapsing tsp/tbsp into millilitres makes "1 tsp salt"
+// read as "5 ml salt", which nobody wants on a shopping list. They merge with
+// themselves and display as spoons.
+const SPOON_UNITS: Record<string, { key: string; factor: number; display: string }> = {
+  tsp: { key: 'tsp', factor: 1, display: 'tsp' },
+  teaspoon: { key: 'tsp', factor: 1, display: 'tsp' },
+  teaspoons: { key: 'tsp', factor: 1, display: 'tsp' },
+  tbsp: { key: 'tbsp', factor: 1, display: 'tbsp' },
+  tablespoon: { key: 'tbsp', factor: 1, display: 'tbsp' },
+  tablespoons: { key: 'tbsp', factor: 1, display: 'tbsp' },
 };
 
 interface NormalizedUnit {
@@ -111,6 +117,15 @@ export function normalizeUnit(quantity: number | null, unit: string | null): Nor
       key: 'ml',
       quantity: quantity === null ? null : quantity * volume,
       display: 'ml',
+    };
+  }
+
+  const spoon = SPOON_UNITS[u];
+  if (spoon) {
+    return {
+      key: spoon.key,
+      quantity: quantity === null ? null : quantity * spoon.factor,
+      display: spoon.display,
     };
   }
 
