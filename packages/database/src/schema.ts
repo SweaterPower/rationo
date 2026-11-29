@@ -10,6 +10,7 @@ import {
   date,
   numeric,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
@@ -195,6 +196,13 @@ export const mealPlanItems = pgTable(
   (table) => ({
     mealPlanIdIdx: index('idx_meal_plan_items_meal_plan_id').on(table.mealPlanId),
     recipeIdIdx: index('idx_meal_plan_items_recipe_id').on(table.recipeId),
+    // One meal per (plan, day, slot): a cell holds at most one recipe. This is
+    // what the planner UI already enforces client-side; enforce it at the DB.
+    cellUnique: uniqueIndex('uq_meal_plan_items_cell').on(
+      table.mealPlanId,
+      table.date,
+      table.mealSlot,
+    ),
   }),
 );
 

@@ -284,19 +284,62 @@ export class PlannerService {
       throw new PlannerError('Date is outside the plan range');
     }
 
+    await this.assertCellFree(planId, input.date, input.mealSlot);
+
     const db = getDb();
-    const [row] = await db
-      .insert(mealPlanItems)
-      .values({
-        mealPlanId: planId,
-        recipeId: input.recipeId,
-        date: input.date,
-        mealSlot: input.mealSlot,
-        servingsPlanned: input.servingsPlanned ?? 1,
-        notes: input.notes ?? null,
-      })
-      .returning();
-    return row!;
+    try {
+      const [row] = await db
+        .insert(mealPlanItems)
+        .values({
+          mealPlanId: planId,
+          recipeId: input.recipeId,
+          date: input.date,
+          mealSlot: input.mealSlot,
+          servingsPlanned: input.servingsPlanned ?? 1,
+          notes: input.notes ?? null,
+        })
+        .returning();
+      return row!;
+    } catch (err) {
+      throw this.mapCellConflict(err);
+    }
+  }
+
+  /**
+   * A plan cell holds at most one meal: (plan, date, slot) is unique. Called
+   * both as a friendly pre-check and as a safety net when two requests race
+   * past the check (the DB constraint is the real guard).
+   */
+  private async assertCellFree(
+    planId: string,
+    date: string,
+    mealSlot: string,
+    exceptItemId?: string,
+  ) {
+    const db = getDb();
+    const [existing] = await db
+      .select({ id: mealPlanItems.id })
+      .from(mealPlanItems)
+      .where(
+        and(
+          eq(mealPlanItems.mealPlanId, planId),
+          eq(mealPlanItems.date, date),
+          eq(mealPlanItems.mealSlot, mealSlot),
+        ),
+      )
+      .limit(1);
+    if (existing && existing.id !== exceptItemId) {
+      throw new PlannerError('That slot already has a meal. Remove it first, or move it.', 409);
+    }
+  }
+
+  /** Translate a unique-violation on the cell index into a 409 domain error. */
+  private mapCellConflict(err: unknown): unknown {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === '23505') {
+      return new PlannerError('That slot already has a meal. Remove it first, or move it.', 409);
+    }
+    return err;
   }
 
   async updateItem(
@@ -318,12 +361,39 @@ export class PlannerService {
     if (patch.notes !== undefined) set.notes = patch.notes;
     if (Object.keys(set).length === 0) throw new PlannerError('Nothing to update');
 
+    // If the cell is changing, make sure the destination is free.
+    if (set.date !== undefined || set.mealSlot !== undefined) {
+      await this.assertCellFree(
+        planId,
+        (set.date as string) ?? (await this.getItemCell(planId, itemId)).date,
+        (set.mealSlot as string) ?? (await this.getItemCell(planId, itemId)).mealSlot,
+        itemId,
+      );
+    }
+
+    const db = getDb();
+    try {
+      const [row] = await db
+        .update(mealPlanItems)
+        .set(set)
+        .where(and(eq(mealPlanItems.id, itemId), eq(mealPlanItems.mealPlanId, planId)))
+        .returning();
+      if (!row) throw new PlannerError('Plan item not found', 404);
+      return row;
+    } catch (err) {
+      throw this.mapCellConflict(err);
+    }
+  }
+
+  private async getItemCell(
+    planId: string,
+    itemId: string,
+  ): Promise<{ date: string; mealSlot: string }> {
     const db = getDb();
     const [row] = await db
-      .update(mealPlanItems)
-      .set(set)
-      .where(and(eq(mealPlanItems.id, itemId), eq(mealPlanItems.mealPlanId, planId)))
-      .returning();
+      .select({ date: mealPlanItems.date, mealSlot: mealPlanItems.mealSlot })
+      .from(mealPlanItems)
+      .where(and(eq(mealPlanItems.id, itemId), eq(mealPlanItems.mealPlanId, planId)));
     if (!row) throw new PlannerError('Plan item not found', 404);
     return row;
   }
