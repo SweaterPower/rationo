@@ -267,22 +267,12 @@ describe('LLM Tools', () => {
     });
   });
 
-  describe('webSearchRecipesTool', () => {
-    it('returns fallback note', async () => {
-      const { webSearchRecipesTool } = await import('../llm/tools');
-      const result = await runTool(webSearchRecipesTool.execute, { query: 'chicken soup' });
-      expect(result).toHaveProperty('note');
-      expect(result.fallback).toBe(true);
-    });
-  });
-
   describe('llmTools export', () => {
-    it('exports all four tools', async () => {
+    it('exports the three grounded recipe tools', async () => {
       const { llmTools } = await import('../llm/tools');
       expect(llmTools.search_recipes).toBeDefined();
       expect(llmTools.get_recipe_detail).toBeDefined();
       expect(llmTools.extract_recipe_url).toBeDefined();
-      expect(llmTools.web_search_recipes).toBeDefined();
     });
   });
 });

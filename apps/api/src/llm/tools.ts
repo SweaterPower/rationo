@@ -144,24 +144,6 @@ export const extractRecipeUrlTool = tool({
   },
 });
 
-export const webSearchRecipesTool = tool({
-  description:
-    'LAST RESORT. Search the web for a real recipe when database lookups ' +
-    'return no results. Use only after search_recipes fails.',
-  parameters: z.object({
-    query: z.string().describe('Search query for a recipe'),
-  }),
-  execute: async ({ query: _query }) => {
-    // This would use a web search API like SerpAPI or Tavily
-    // For now, return a fallback message
-    void _query;
-    return {
-      note: 'Web search is not yet configured. Please try a different search query or describe the recipe you want.',
-      fallback: true,
-    };
-  },
-});
-
 /**
  * All tools available to the LLM during chat sessions.
  */
@@ -169,5 +151,4 @@ export const llmTools = {
   search_recipes: searchRecipesTool,
   get_recipe_detail: getRecipeDetailTool,
   extract_recipe_url: extractRecipeUrlTool,
-  web_search_recipes: webSearchRecipesTool,
 };

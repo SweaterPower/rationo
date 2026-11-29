@@ -132,39 +132,4 @@ describe('validation schemas', () => {
     });
     expect(result.success).toBe(true);
   });
-
-  it('createMealPlanSchema validates meal plan creation', async () => {
-    const { createMealPlanSchema } = await import('../types/validation');
-    const result = createMealPlanSchema.safeParse({
-      title: 'Test Plan',
-      start_date: '2026-07-06',
-      end_date: '2026-07-12',
-      items: [
-        {
-          recipe_id: '00000000-0000-4000-a000-000000000001',
-          date: '2026-07-06',
-          meal_slot: 'breakfast',
-          servings_planned: 1,
-        },
-      ],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('createMealPlanSchema rejects invalid meal slots', async () => {
-    const { createMealPlanSchema } = await import('../types/validation');
-    const result = createMealPlanSchema.safeParse({
-      start_date: '2026-07-06',
-      end_date: '2026-07-12',
-      items: [
-        {
-          recipe_id: '00000000-0000-4000-a000-000000000001',
-          date: '2026-07-06',
-          meal_slot: 'midnight_snack',
-          servings_planned: 1,
-        },
-      ],
-    });
-    expect(result.success).toBe(false);
-  });
 });

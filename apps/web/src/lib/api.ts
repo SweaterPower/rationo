@@ -263,10 +263,6 @@ export class ApiClient {
   async getMealPlan(id: string) {
     return this.request('GET', `/meal-plans/${id}`);
   }
-
-  async getMealPlanNutrition(id: string) {
-    return this.request('GET', `/meal-plans/${id}/nutrition`);
-  }
 }
 
 export const api = new ApiClient();

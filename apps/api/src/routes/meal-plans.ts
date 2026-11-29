@@ -66,20 +66,4 @@ router.get('/:id', async (c) => {
   });
 });
 
-// GET /api/meal-plans/:id/nutrition
-router.get('/:id/nutrition', async (c) => {
-  const userId = c.get('userId');
-  const plan = await mealPlanService.getMealPlanWithItems(c.req.param('id'));
-  if (!plan) {
-    throw new HTTPException(404, { message: 'Meal plan not found' });
-  }
-  if ((plan as any).userId !== userId) {
-    throw new HTTPException(403, { message: 'Forbidden' });
-  }
-
-  // Aggregate nutrition from the plan's stored totals
-  const totals = (plan as any).totalNutrition ?? {};
-  return c.json({ success: true, data: totals });
-});
-
 export default router;

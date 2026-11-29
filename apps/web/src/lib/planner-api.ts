@@ -94,10 +94,6 @@ class PlannerClient {
     return this.request<PlannerRecipe[]>('GET', '/planner/recipes');
   }
 
-  getRecipe(id: string) {
-    return this.request<PlannerRecipe>('GET', `/planner/recipes/${id}`);
-  }
-
   createRecipe(data: Partial<PlannerRecipe>) {
     return this.request<PlannerRecipe>('POST', '/planner/recipes', data);
   }
@@ -121,13 +117,6 @@ class PlannerClient {
 
   createPlan(data: { title?: string | null; startDate: string; endDate: string }) {
     return this.request<PlannerPlan>('POST', '/planner/plans', data);
-  }
-
-  updatePlan(
-    id: string,
-    data: { title?: string | null; startDate?: string; endDate?: string; status?: string },
-  ) {
-    return this.request<PlannerPlan>('PATCH', `/planner/plans/${id}`, data);
   }
 
   deletePlan(id: string) {
@@ -175,13 +164,6 @@ class PlannerClient {
       `/planner/plans/${planId}/shopping-list/items/${itemId}`,
       { checked },
     );
-  }
-
-  addShoppingItem(
-    planId: string,
-    data: { name: string; quantity?: number | null; unit?: string | null; category?: string },
-  ) {
-    return this.request<ShoppingItem>('POST', `/planner/plans/${planId}/shopping-list/items`, data);
   }
 
   deleteShoppingItem(planId: string, itemId: string) {

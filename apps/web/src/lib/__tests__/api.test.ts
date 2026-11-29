@@ -225,14 +225,6 @@ describe('ApiClient', () => {
     expect((result.data as any).id).toBe('plan-1');
   });
 
-  it('gets meal plan nutrition', async () => {
-    mockResponse({ success: true, data: { calories: 2000, protein: 120 } });
-    const client = await getClient();
-
-    const result = await client.getMealPlanNutrition('plan-1');
-    expect((result.data as any).calories).toBe(2000);
-  });
-
   it('startPlanning calls session planning endpoint', async () => {
     mockResponse({ success: true });
     const client = await getClient();

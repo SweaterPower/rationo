@@ -212,51 +212,6 @@ export class ChatSessionService {
 }
 
 export class MealPlanService {
-  async createMealPlan(
-    userId: string,
-    sessionId: string,
-    data: {
-      title?: string;
-      startDate: string;
-      endDate: string;
-      items?: Array<{
-        recipeId: string;
-        date: string;
-        mealSlot: string;
-        servingsPlanned?: number;
-        notes?: string;
-      }>;
-    },
-  ) {
-    const db = getDb();
-    const [plan] = await db
-      .insert(mealPlans)
-      .values({
-        userId,
-        chatSessionId: sessionId,
-        title: data.title ?? null,
-        startDate: data.startDate,
-        endDate: data.endDate,
-        status: 'active',
-      } as any)
-      .returning();
-
-    if (data.items && data.items.length > 0) {
-      await db.insert(mealPlanItems).values(
-        data.items.map((item) => ({
-          mealPlanId: plan!.id,
-          recipeId: item.recipeId,
-          date: item.date,
-          mealSlot: item.mealSlot,
-          servingsPlanned: item.servingsPlanned ?? 1,
-          notes: item.notes ?? null,
-        })) as any,
-      );
-    }
-
-    return plan;
-  }
-
   async getMealPlan(planId: string) {
     const db = getDb();
     const [plan] = await db

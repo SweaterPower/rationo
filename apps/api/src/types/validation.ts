@@ -121,21 +121,3 @@ export const updateContextSchema = z.object({
   tentativePlan: z.any().nullable().optional(),
   appliedPlan: z.any().nullable().optional(),
 });
-
-// Meal plan schemas
-export const createMealPlanSchema = z.object({
-  title: z.string().optional(),
-  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  items: z
-    .array(
-      z.object({
-        recipe_id: z.string().uuid(),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        meal_slot: z.enum(['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2']),
-        servings_planned: z.number().int().min(1).default(1),
-        notes: z.string().optional(),
-      }),
-    )
-    .optional(),
-});
