@@ -430,7 +430,7 @@ export function MealPlanTab({ session }: MealPlanTabProps) {
                   const planId = await finalizePlan();
                   setFinalizing(false);
                   setShowFinalizeDialog(false);
-                  router.push(planId ? `/meal-plans/${planId}` : '/meal-plans');
+                  router.push(planId ? `/planner/plans/${planId}` : '/planner');
                 }}
                 disabled={finalizing}
                 className="px-4 py-2 bg-[var(--success)] text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50"

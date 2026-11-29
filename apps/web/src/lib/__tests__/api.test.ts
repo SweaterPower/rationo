@@ -209,22 +209,6 @@ describe('ApiClient', () => {
     expect((result.data as any)[0].title).toBe('Pasta');
   });
 
-  it('lists meal plans', async () => {
-    mockResponse({ success: true, data: [{ id: 'plan-1', title: 'Weekly' }] });
-    const client = await getClient();
-
-    const result = await client.listMealPlans();
-    expect(result.data as any[]).toHaveLength(1);
-  });
-
-  it('gets meal plan detail', async () => {
-    mockResponse({ success: true, data: { id: 'plan-1', items: [] } });
-    const client = await getClient();
-
-    const result = await client.getMealPlan('plan-1');
-    expect((result.data as any).id).toBe('plan-1');
-  });
-
   it('startPlanning calls session planning endpoint', async () => {
     mockResponse({ success: true });
     const client = await getClient();

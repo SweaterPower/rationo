@@ -1,4 +1,4 @@
-import { requestJson, API_URL, DEFAULT_DEV_USER_ID, type ApiResult } from './http.js';
+import { requestJson, API_URL, DEFAULT_DEV_USER_ID, type ApiResult } from './http';
 
 export type { ApiResult };
 
@@ -221,15 +221,6 @@ export class ApiClient {
 
   async getValidationStatus(jobId: string) {
     return this.request('GET', `/validation/status/${jobId}`);
-  }
-
-  // Meal Plans
-  async listMealPlans() {
-    return this.request('GET', '/meal-plans');
-  }
-
-  async getMealPlan(id: string) {
-    return this.request('GET', `/meal-plans/${id}`);
   }
 }
 

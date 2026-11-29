@@ -5,7 +5,7 @@
  * does not depend on chat concepts. Shares request plumbing via `http.ts`.
  */
 
-import { requestJson, DEFAULT_DEV_USER_ID, type ApiResult } from './http.js';
+import { requestJson, DEFAULT_DEV_USER_ID, type ApiResult } from './http';
 
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack_1' | 'snack_2';
 

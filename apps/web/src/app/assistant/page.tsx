@@ -109,7 +109,7 @@ export default function HomePage() {
             🔑 LLM Settings
           </a>
           <a
-            href="/meal-plans"
+            href="/planner"
             className="block text-sm px-3 py-2 rounded hover:bg-white text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
           >
             📋 All Meal Plans

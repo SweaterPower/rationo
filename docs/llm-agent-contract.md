@@ -213,16 +213,16 @@ The agent MUST NOT retry 4xx errors except 429. 4xx means "your request is wrong
 
 ## 13. Versioning & compatibility
 
-- All API routes are prefixed `/v1/`.
+- API routes are mounted under `/api/` today. A version segment (`/v1/`) will be introduced when the contract first needs a breaking change; until then `/api/` is the current, stable surface.
 - New optional fields may be added without a version bump.
-- Removing or renaming a field, changing a field's type, or changing a status code requires `/v2/`. The old version keeps working for at least 6 months.
+- Removing or renaming a field, changing a field's type, or changing a status code requires a new version segment (`/v2/`). The old version keeps working for at least 6 months.
 - MCP tools mirror the REST routes 1:1. If a REST route deprecates, the MCP tool deprecates on the same schedule.
 
 ## 14. What this document is NOT
 
 - It is not a tutorial on prompt engineering.
 - It is not a description of the data model (see `packages/database/src/schema.ts`).
-- It is not a list of all endpoints (see `/v1/openapi.json` once published).
+- It is not a list of all endpoints (see `/api/openapi.json` once published).
 - It is not a substitute for the agent's playbook (see `agent-skills/rationo/SKILL.md`).
 
 When in doubt: read the schema, read the OpenAPI, read the skill, then call.

@@ -45,11 +45,16 @@ Three concrete benefits over letting agents call REST directly:
                          ▼                     ▼
               ┌────────────────────┐  ┌─────────────────────┐
               │ Rationo REST API   │  │ External MCPs       │
-              │ /v1/*              │  │  - usda-nutrition   │
+              │ /api/*             │  │  - usda-nutrition   │
               │ holds user secrets │  │  - recipe-search    │
               └────────────────────┘  │  - ...              │
                                       └─────────────────────┘
 ```
+
+> Path note: the tables below write `/v1/...` for readability. The API is
+> currently mounted at `/api/...` (see `apps/api/src/index.ts`); the MCP server
+> maps each tool to the real path. A version segment will be added later per
+> the contract's versioning rules.
 
 The MCP server is a thin adapter. It:
 
