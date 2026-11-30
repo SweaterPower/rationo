@@ -32,7 +32,7 @@
 | id | status | model | depends | scope | accept |
 |----|--------|-------|---------|-------|--------|
 | R-3.1 | done | flash | — | packages/mcp, package.json, tsconfig.json, turbo.json | Пакет `@rationo/mcp` собирается, MCP-сервер отвечает на `initialize` по stdio |
-| R-3.3 | review | flash | R-3.1 | packages/mcp | Read-tools: list/get recipes, list/get plans, shopping list — работают против живого API |
+| R-3.3 | done | flash | R-3.1 | packages/mcp | Read-tools: list/get recipes, list/get plans, shopping list — работают против живого API |
 | R-3.4 | todo | flash | R-3.3 | packages/mcp | Write-tools: create/update recipe, create plan, place/move/remove item |
 | R-3.5 | todo | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
 | R-3.6 | todo | mimo | R-3.4 | packages/mcp | Деструктивные tools (delete, regenerate) требуют явного подтверждения; есть preview |
@@ -66,3 +66,5 @@
 - 2026-11-29 23:12 UTC · R-3.3 · todo → doing · Смена взяла read-tools: list/get recipes, list/get plans, list_shopping_list поверх `/api/planner/*`, клиент с env-конфигом и маппингом REST-ошибок в tool-ошибки.
 - 2026-11-29 23:22 UTC · R-3.3 · doing → review · Пять read-tools (`list_recipes`, `get_recipe`, `list_meal_plans`, `get_meal_plan`, `list_shopping_list`) поверх `/api/planner/*`; клиент `RationoApiClient` + env-конфиг, ошибки REST → `isError` с кодами contract §7 (секреты и тело 5xx не утекают). Живой stdio-прогон: все пять дают данные, отсутствующий recipe — `not_found`.
 - 2026-11-29 23:22 UTC · R-3.3 · заметка · Диапазон `zod@^3.24.0` в `packages/mcp/package.json` не сужал: "чистый" пересчёт lock снимает `peer:true` с 35 rollup-записей и уводит диф за пределы scope. Оставил как есть, повод вернуться при следующей плановой пересборке lock.
+- 2026-11-30 00:14 UTC · R-3.3 · review → done · Ревью f049930: контракты не нарушены — секреты только из env и не попадают в аргументы/вывод tool (contract §2), 5xx-тело и Authorization не эхоятся, коды ошибок соответствуют §12 и mcp-strategy §7, read-names 1:1 с каталогом; тесты на всё новое поведение есть (22 теста: роуты каждого tool, выбор заголовка, 404/403/429/500/network, ленивый конфиг); scope не превышен (`packages/mcp` + `docs/backlog.md`/`decisions.md`). Гейты lint/format/typecheck/test/build зелёные, живой stdio-прогон: 5 tools, `not_found` на отсутствующий recipe.
+- 2026-11-30 00:14 UTC · R-3.3 · заметка · Не блокирует: в `api-client.ts` маппинг 400 отдаёт общий текст, а `{issues:[...]}` из ответа API теряется — для read-tools 400 недостижим (UUID валидируется Zod'ом), но в R-3.4/R-3.5 агент должен получать field-level ошибки (contract §12). Также `list_recipes` без фильтров/пагинации из mcp-strategy §4 — вне accept R-3.3.
