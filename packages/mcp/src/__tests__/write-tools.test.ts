@@ -89,6 +89,9 @@ describe('write tool catalog', () => {
       'add_meal_plan_item',
       'create_meal_plan',
       'create_recipe',
+      'delete_meal_plan',
+      'delete_recipe',
+      'regenerate_shopping_list',
       'remove_meal_plan_item',
       'update_meal_plan_item',
       'update_recipe',
@@ -102,23 +105,45 @@ describe('write tool catalog', () => {
     const { tools } = await client.listTools();
     const writes = tools.filter((tool) => tool.annotations?.readOnlyHint === false);
 
-    expect(writes).toHaveLength(6);
+    expect(writes).toHaveLength(9);
     for (const tool of writes) {
       const schema = tool.inputSchema as { properties?: Record<string, unknown> };
       expect(Object.keys(schema.properties ?? {}), tool.name).toContain('idempotencyKey');
     }
   });
 
-  it('marks only the item removal as destructive', async () => {
+  it('marks exactly the delete/regenerate tools as destructive', async () => {
     const { client: apiClient } = stubClient();
     const client = await connectClient(apiClient);
 
     const { tools } = await client.listTools();
     const destructive = tools
       .filter((tool) => tool.annotations?.destructiveHint === true)
-      .map((tool) => tool.name);
+      .map((tool) => tool.name)
+      .sort();
 
-    expect(destructive).toEqual(['remove_meal_plan_item']);
+    expect(destructive).toEqual([
+      'delete_meal_plan',
+      'delete_recipe',
+      'regenerate_shopping_list',
+      'remove_meal_plan_item',
+    ]);
+  });
+
+  it('documents the preview/confirm flow on every destructive tool', async () => {
+    const { client: apiClient } = stubClient();
+    const client = await connectClient(apiClient);
+
+    const { tools } = await client.listTools();
+    const destructive = tools.filter((tool) => tool.annotations?.destructiveHint === true);
+
+    expect(destructive).toHaveLength(4);
+    for (const tool of destructive) {
+      const schema = tool.inputSchema as { properties?: Record<string, unknown> };
+      expect(Object.keys(schema.properties ?? {}), tool.name).toContain('previewId');
+      expect(tool.description, tool.name).toMatch(/preview/);
+      expect(tool.description, tool.name).toMatch(/подтверждаю/);
+    }
   });
 });
 
@@ -235,18 +260,47 @@ describe('write tools', () => {
     });
   });
 
-  it('remove_meal_plan_item DELETEs the item and tolerates an empty body', async () => {
-    const { client: apiClient, calls } = stubClient([{ status: 200 }]);
+  it('remove_meal_plan_item needs a preview before it DELETEs and tolerates an empty body', async () => {
+    const plan = {
+      id: PLAN_ID,
+      title: 'Week 49',
+      items: [{ id: ITEM_ID, date: '2026-12-02', mealSlot: 'dinner' }],
+    };
+    const { client: apiClient, calls } = stubClient([
+      { body: { success: true, data: plan } },
+      { status: 200 },
+    ]);
     const client = await connectClient(apiClient);
 
-    const result = await client.callTool({
+    // Without a previewId nothing is removed — the tool returns a preview.
+    const previewResult = await client.callTool({
       name: 'remove_meal_plan_item',
       arguments: { planId: PLAN_ID, itemId: ITEM_ID },
+    });
+    expect(previewResult.isError).toBe(true);
+    const previewError = resultText(previewResult);
+    expect(previewError).toMatchObject({
+      ok: false,
+      error: {
+        code: 'confirmation_required',
+        details: { preview: { operation: 'remove_meal_plan_item' } },
+      },
+    });
+    expect(calls.every((call) => call.method === 'GET')).toBe(true);
+
+    // After the human confirmed, the previewId executes exactly one DELETE.
+    const result = await client.callTool({
+      name: 'remove_meal_plan_item',
+      arguments: {
+        planId: PLAN_ID,
+        itemId: ITEM_ID,
+        previewId: previewError.error.details.previewId,
+      },
     });
 
     expect(result.isError).toBeFalsy();
     expect(resultText(result)).toBeNull();
-    expect(calls[0]).toMatchObject({
+    expect(calls.at(-1)).toMatchObject({
       method: 'DELETE',
       url: `http://api.test/api/planner/plans/${PLAN_ID}/items/${ITEM_ID}`,
     });
@@ -320,18 +374,36 @@ describe('idempotency and version pass-through', () => {
 
   it('forwards Idempotency-Key on an item removal', async () => {
     const key = 'd1b2c3e4-1111-4222-8333-444455556666';
-    const { client: apiClient, calls } = stubClient([{ status: 200 }]);
+    const plan = {
+      id: PLAN_ID,
+      items: [{ id: ITEM_ID, date: '2026-12-02', mealSlot: 'dinner' }],
+    };
+    const { client: apiClient, calls } = stubClient([
+      { body: { success: true, data: plan } },
+      { status: 200 },
+    ]);
     const client = await connectClient(apiClient);
+
+    const previewResult = await client.callTool({
+      name: 'remove_meal_plan_item',
+      arguments: { planId: PLAN_ID, itemId: ITEM_ID },
+    });
+    const previewError = resultText(previewResult);
 
     const result = await client.callTool({
       name: 'remove_meal_plan_item',
-      arguments: { planId: PLAN_ID, itemId: ITEM_ID, idempotencyKey: key },
+      arguments: {
+        planId: PLAN_ID,
+        itemId: ITEM_ID,
+        previewId: previewError.error.details.previewId,
+        idempotencyKey: key,
+      },
     });
 
     expect(result.isError).toBeFalsy();
-    expect(calls[0]).toMatchObject({ method: 'DELETE' });
-    expect(calls[0]?.headers['Idempotency-Key']).toBe(key);
-    expect(calls[0]?.body).toBeUndefined();
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE' });
+    expect(calls.at(-1)?.headers['Idempotency-Key']).toBe(key);
+    expect(calls.at(-1)?.body).toBeUndefined();
   });
 
   it('omits the header entirely when no key is supplied', async () => {

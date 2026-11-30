@@ -2,7 +2,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { RationoApiClient, RationoApiError } from './api-client.js';
 import { loadConfig } from './config.js';
 import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from './server-info.js';
-import { registerReadTools, registerWriteTools, type WriteClient } from './tools.js';
+import {
+  registerDestructiveTools,
+  registerReadTools,
+  registerWriteTools,
+  type WriteClient,
+} from './tools.js';
 import type { MutationOptions } from './tools.js';
 
 export interface CreateServerOptions {
@@ -69,9 +74,9 @@ class DeferredClient implements WriteClient {
  * Builds the MCP server. Side-effect free so tests can attach an in-memory
  * transport instead of stdio.
  *
- * Tool surface so far: read tools (R-3.3) and the non-destructive writes (R-3.4).
- * Destructive delete/regenerate tools with their confirmation gate land in R-3.6,
- * so `tools/list` only advertises what exists.
+ * Tool surface so far: read tools (R-3.3), the non-destructive writes (R-3.4)
+ * and the destructive delete/regenerate tools behind the confirmation gate
+ * (R-3.6), so `tools/list` only advertises what exists.
  */
 export function createServer(options: CreateServerOptions = {}): McpServer {
   const server = new McpServer(
@@ -87,6 +92,7 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
   const client = options.client ?? new DeferredClient();
   registerReadTools(server, client);
   registerWriteTools(server, client);
+  registerDestructiveTools(server, client);
 
   return server;
 }

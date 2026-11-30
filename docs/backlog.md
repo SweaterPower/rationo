@@ -35,7 +35,7 @@
 | R-3.3 | done | flash | R-3.1 | packages/mcp | Read-tools: list/get recipes, list/get plans, shopping list — работают против живого API |
 | R-3.4 | done | flash | R-3.3 | packages/mcp | Write-tools: create/update recipe, create plan, place/move/remove item |
 | R-3.5 | done | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
-| R-3.6 | todo | mimo | R-3.4 | packages/mcp | Деструктивные tools (delete, regenerate) требуют явного подтверждения; есть preview |
+| R-3.6 | review | mimo | R-3.4 | packages/mcp | Деструктивные tools (delete, regenerate) требуют явного подтверждения; есть preview |
 | R-3.2 | done | mimo | R-3.1 | packages/mcp, apps/api/src/middleware | Bearer-аутентификация агента: токен хранится вне LLM-контекста, подставляется per-call |
 | R-3.7 | todo | flash | R-3.3, R-3.4, R-3.5, R-3.6 | packages/mcp | Тесты каталога tools против живого API зелёные |
 | R-4.1 | todo | solar | R-3.7 | agent-skills/rationo | SKILL.md соответствует реальным именам tools |
@@ -55,6 +55,10 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-30 08:30 UTC · R-3.6 · doing → review · Четыре деструктивных tools (`delete_recipe`, `delete_meal_plan`, `remove_meal_plan_item`, `regenerate_shopping_list`) закрыты гейтом подтверждения: без `previewId` — только чтение и preview по форме контракта §5 в `details` ошибки `confirmation_required`; после явного «да» агент повторяет вызов с одноразовым `previewId` (TTL 10 мин, привязан к имени tool). Живой stdio-прогон против API: 21/21 — до подтверждения ничего не удаляется, replay/unknown/mismatched previewId отклоняются, preview плана с 1 meal даёт `affected_count: 2` и `recoverable_until` +30 дней. Гейты lint/format/typecheck/test/build зелёные (66 тестов пакета).
+- 2026-11-30 08:30 UTC · R-3.6 · заметка · Не блокирует: (1) `confirmation_required` — новое значение кода tool-ошибки сверх REST-маппинга §7 mcp-strategy (зафиксировано в decisions); (2) `recoverable_until` честно отдаётся только для `delete_meal_plan` — restore-эндпоинт есть лишь у планов, а контракт §7 обещает его для всех сущностей; предупреждения в preview это фиксируют, но нужна задача на restore для recipes/items; (3) previewId одноразовый: ретрай после потерянного ответа требует нового preview и нового «да» — осознанная строгость; (4) previewId не привязан к версии сущности — между preview и подтверждением состояние может успеть измениться.
+- 2026-11-30 08:10 UTC · R-3.6 · todo → doing · Смена взяла гейт деструктивных tools: preview + одноразовый `previewId` для `delete_recipe`, `delete_meal_plan`, `remove_meal_plan_item`, `regenerate_shopping_list` в `packages/mcp`.
 
 - 2026-11-30 08:14 UTC · R-B1 · todo → doing · Смена взяла защиту ячейки: `UNIQUE(meal_plan_id, date, meal_slot) WHERE deleted_at IS NULL` уже стоит (2a35e45), проверяю 23505 → 409 в addItem/updateItem и добираю отсутствующий тест на занятую ячейку (включая гонку мимо пре-чека).
 - 2026-11-30 08:18 UTC · R-B1 · doing → review · Готово: `mapCellConstraintError` вынесена из сервиса — читает `23505` и с самого ошибки, и из `cause` (Drizzle оборачивает драйвер), транслит только `uq_meal_plan_items_cell`, чужие unique-violation остаются багом; `updateItem` больше не тянет текущую ячейку дважды. Тесты: unit на все ветки маппинга (5), integration-гонка двух `addItem` в одну ячейку даёт ровно один 201 и один 409 (не 500), schema-тест на partial unique index по (meal_plan_id, date, meal_slot). Живой curl: дубль-add → 409, перенос на занятую → 409, на свободную → 200, возврат в свою старую → 200. Гейты lint/format/typecheck/test/build зелёные.

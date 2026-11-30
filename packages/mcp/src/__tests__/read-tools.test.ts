@@ -86,8 +86,8 @@ describe('createServer', () => {
       'list_recipes',
       'list_shopping_list',
     ]);
-    // The full catalogue: reads plus the R-3.4 writes (write-tools.test.ts).
-    expect(tools).toHaveLength(11);
+    // The full catalogue: reads, R-3.4 writes and R-3.6 destructive tools.
+    expect(tools).toHaveLength(14);
   });
 });
 

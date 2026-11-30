@@ -6,6 +6,12 @@ import type { RationoConfig } from './config.js';
  * `code` follows the mapping in `docs/mcp-strategy.md` §7 so an agent can
  * branch on it without parsing prose. Secrets (auth headers, stack traces) are
  * never copied into the message.
+ *
+ * `confirmation_required` is the one tool-level code with no REST counterpart:
+ * the destructive-tools gate (contract §5) refuses to execute before an
+ * explicit human confirmation, and `details.reason` says which step of the
+ * preview/confirm flow failed (`missing_preview_id`, `stale_preview`,
+ * `preview_mismatch`).
  */
 export type RationoErrorCode =
   | 'invalid_params'
@@ -15,6 +21,7 @@ export type RationoErrorCode =
   | 'conflict'
   | 'already_exists'
   | 'rate_limited'
+  | 'confirmation_required'
   | 'internal_error'
   | 'network_error';
 

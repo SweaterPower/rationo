@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { RationoApiError } from './api-client.js';
+import { ConfirmationGate, type PreviewItem, type PreviewPayload } from './confirmation.js';
 
 /**
  * Read tools (R-3.3) and write tools (R-3.4).
@@ -18,8 +19,12 @@ import { RationoApiError } from './api-client.js';
  * and cell uniqueness are enforced by the API and surface here as typed errors.
  * Concurrency (`version` → `If-Match`) and retry safety (`idempotencyKey` →
  * `Idempotency-Key`) are pure pass-through: both travel as headers and never
- * enter the JSON body (contract §4, §6). Confirmation gating for destructive
- * tools is R-3.6.
+ * enter the JSON body (contract §4, §6).
+ *
+ * Destructive tools (R-3.6) sit behind a confirmation gate (contract §5): a
+ * call without `previewId` performs read-only preview of what would be
+ * affected and refuses to execute; the human must confirm, then the agent
+ * re-calls with the single-use `previewId` (`confirmation.ts`).
  */
 const RECIPES_PATH = '/api/planner/recipes';
 const PLANS_PATH = '/api/planner/plans';
@@ -184,7 +189,9 @@ const recipeFields = {
  * Each one is a single REST mutation. They intentionally do not read-then-write
  * on the agent's behalf: the contract (§1) makes the agent do the fresh read and
  * pass the version back, so a lost race surfaces as `conflict` instead of being
- * silently overwritten. `remove_meal_plan_item` is a soft delete server-side.
+ * silently overwritten. The destructive tools (`remove_meal_plan_item`,
+ * `delete_recipe`, `delete_meal_plan`, `regenerate_shopping_list`) live in
+ * `registerDestructiveTools` behind the confirmation gate.
  *
  * `idempotencyKey` makes retries safe (contract §6), but it does not make a tool
  * idempotent by itself: a second call without a key still writes a duplicate
@@ -308,6 +315,264 @@ export function registerWriteTools(server: McpServer, client: WriteClient): void
         ),
       ),
   );
+}
+
+// ── Destructive tools (R-3.6): preview + explicit confirmation ─────────────
+
+/** Entities shown verbatim in a preview before it gets unreadable (contract §5). */
+const PREVIEW_ITEM_CAP = 20;
+
+/** Soft-delete recovery window promised by contract §7 (restore endpoint). */
+const RECOVERY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+const previewIdArg = z
+  .string()
+  .uuid()
+  .optional()
+  .describe(
+    'Single-use id from the preview this tool returned. Pass it ONLY after the human ' +
+      'explicitly confirmed ("yes" / "подтверждаю"). Omit it to get a preview instead of ' +
+      'executing. Previews expire after 10 minutes.',
+  );
+
+interface RecipeRecord {
+  id: string;
+  title?: string | null;
+}
+
+interface PlanItemRecord {
+  id: string;
+  date: string;
+  mealSlot: string;
+}
+
+interface PlanRecord {
+  id: string;
+  title?: string | null;
+  startDate?: string;
+  endDate?: string;
+  items?: PlanItemRecord[];
+}
+
+interface ShoppingLineRecord {
+  id: string;
+  name: string;
+  quantity?: string | null;
+  unit?: string | null;
+}
+
+function recoveryDate(): string {
+  return new Date(Date.now() + RECOVERY_WINDOW_MS).toISOString();
+}
+
+function planLabel(plan: PlanRecord): string {
+  return plan.title ?? `${plan.startDate ?? '?'}–${plan.endDate ?? '?'}`;
+}
+
+function itemLabel(item: PlanItemRecord): string {
+  return `${item.date} ${item.mealSlot}`;
+}
+
+function lineLabel(line: ShoppingLineRecord): string {
+  const amount = [line.quantity, line.unit].filter((part) => part).join(' ');
+  return amount ? `${amount} ${line.name}` : line.name;
+}
+
+/** Caps a preview listing and reports whether anything was left out. */
+function capItems(items: PreviewItem[]): { items: PreviewItem[]; truncated: boolean } {
+  return items.length > PREVIEW_ITEM_CAP
+    ? { items: items.slice(0, PREVIEW_ITEM_CAP), truncated: true }
+    : { items, truncated: false };
+}
+
+function truncateNote(truncated: boolean, total: number): string {
+  return truncated
+    ? ` Preview lists the first ${PREVIEW_ITEM_CAP} of ${total} affected entities.`
+    : '';
+}
+
+/**
+ * Enforces the contract §5 confirmation flow around one destructive call.
+ *
+ * Without a `previewId` nothing is mutated: the preview is built from read-only
+ * calls and returned inside a typed `confirmation_required` error together with
+ * the id the agent must pass back after the human confirmed. `gate.consume`
+ * rejects missing, stale, reused or mismatched ids before any mutation runs.
+ */
+async function ensureConfirmed(
+  gate: ConfirmationGate,
+  operation: string,
+  previewId: string | undefined,
+  buildPreview: () => Promise<PreviewPayload>,
+): Promise<void> {
+  if (previewId === undefined) {
+    const preview = await buildPreview();
+    const issuedId = gate.issue(preview);
+    throw new RationoApiError(
+      'confirmation_required',
+      `${operation} was not executed — destructive tools require explicit human confirmation. ` +
+        'Show the preview to the human, wait for a clear "yes" / "подтверждаю", then call ' +
+        'this tool again with the previewId. Previews are single-use and expire in 10 minutes.',
+      0,
+      {
+        previewId: issuedId,
+        preview,
+        instruction:
+          'Show details.preview to the human and wait for an explicit "yes" / "подтверждаю" ' +
+          'before calling this tool again with details.previewId. Never guess confirmation.',
+      },
+    );
+  }
+  gate.consume(previewId, operation);
+}
+
+async function deleteRecipePreview(client: ReadClient, recipeId: string): Promise<PreviewPayload> {
+  const recipe = await client.get<RecipeRecord>(`${RECIPES_PATH}/${encodeURIComponent(recipeId)}`);
+  return {
+    operation: 'delete_recipe',
+    affected_count: 1,
+    items: [{ id: recipe.id ?? recipeId, title: recipe.title ?? 'Untitled recipe' }],
+    warning:
+      'Soft delete: the recipe disappears from listings. Meal plans that use it keep their ' +
+      'placements but lose the source recipe. The API has no restore endpoint for recipes ' +
+      'yet (contract §7) — only an operator can bring it back.',
+  };
+}
+
+async function deleteMealPlanPreview(client: ReadClient, planId: string): Promise<PreviewPayload> {
+  const plan = await client.get<PlanRecord>(`${PLANS_PATH}/${encodeURIComponent(planId)}`);
+  const items = plan.items ?? [];
+  const listing = capItems([
+    { id: plan.id ?? planId, title: planLabel(plan) },
+    ...items.map((item) => ({ id: item.id, title: itemLabel(item) })),
+  ]);
+  return {
+    operation: 'delete_meal_plan',
+    affected_count: items.length + 1,
+    items: listing.items,
+    recoverable_until: recoveryDate(),
+    warning:
+      `Soft delete: the plan and its ${items.length} meal(s) disappear from listings but can ` +
+      'be restored within 30 days (POST /plans/{id}/restore). The shopping list goes with ' +
+      `the plan.${truncateNote(listing.truncated, items.length + 1)}`,
+  };
+}
+
+async function removeItemPreview(
+  client: ReadClient,
+  planId: string,
+  itemId: string,
+): Promise<PreviewPayload> {
+  const plan = await client.get<PlanRecord>(`${PLANS_PATH}/${encodeURIComponent(planId)}`);
+  const item = (plan.items ?? []).find((candidate) => candidate.id === itemId);
+  if (!item) {
+    throw new RationoApiError(
+      'not_found',
+      'Plan item not found in this plan: it is already gone or belongs to another plan.',
+      404,
+    );
+  }
+  return {
+    operation: 'remove_meal_plan_item',
+    affected_count: 1,
+    items: [{ id: item.id, title: itemLabel(item) }],
+    warning:
+      'Soft delete: the meal leaves the plan cell and the shopping list stops counting it. ' +
+      'Plan items have no restore endpoint (contract §7) — only a whole-plan restore brings ' +
+      'it back.',
+  };
+}
+
+async function regeneratePreview(client: ReadClient, planId: string): Promise<PreviewPayload> {
+  const list = await client.get<{ planId: string; items: ShoppingLineRecord[] }>(
+    `${PLANS_PATH}/${encodeURIComponent(planId)}/shopping-list`,
+  );
+  const lines = list.items ?? [];
+  const listing = capItems(lines.map((line) => ({ id: line.id, title: lineLabel(line) })));
+  return {
+    operation: 'regenerate_shopping_list',
+    affected_count: lines.length,
+    items: listing.items,
+    warning:
+      `The shopping list is recomputed from the plan's current meals: these ${lines.length} ` +
+      'line(s) are replaced by a fresh set. Checked ticks survive only for lines whose ' +
+      'ingredient name and unit stay the same. There is no undo — the old lines are ' +
+      `soft-deleted with no restore endpoint.${truncateNote(listing.truncated, lines.length)}`,
+  };
+}
+
+/**
+ * Destructive tools (task R-3.6).
+ *
+ * Every tool here is gated: without `previewId` the call is read-only and
+ * returns a preview (contract §5) instead of executing; with a fresh,
+ * single-use `previewId` it performs exactly one soft-deleting or replacing
+ * REST mutation. The preview id is bound to the tool name and expires, so a
+ * stale confirmation cannot be replayed against a later state.
+ *
+ * Preview building reads through the same API as the read tools — no caching,
+ * no shadow state beyond the one-shot preview ids in `ConfirmationGate`.
+ */
+export function registerDestructiveTools(
+  server: McpServer,
+  client: WriteClient,
+  gate: ConfirmationGate = new ConfirmationGate(),
+): void {
+  server.registerTool(
+    'delete_recipe',
+    {
+      title: 'Delete a recipe',
+      description:
+        'Soft-delete a recipe owned by the authenticated user (it disappears from listings). ' +
+        'DESTRUCTIVE — calling without `previewId` deletes nothing and returns a preview of ' +
+        'what would be affected. Show the preview to the human, wait for an explicit ' +
+        '"yes" / "подтверждаю", then call again with that `previewId` (single-use, expires ' +
+        'in 10 minutes).',
+      inputSchema: {
+        recipeId: uuid.describe('Recipe UUID'),
+        previewId: previewIdArg,
+        idempotencyKey,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    ({ recipeId, previewId, idempotencyKey: key }) =>
+      runTool(async () => {
+        await ensureConfirmed(gate, 'delete_recipe', previewId, () =>
+          deleteRecipePreview(client, recipeId),
+        );
+        return client.delete(`${RECIPES_PATH}/${encodeURIComponent(recipeId)}`, {
+          idempotencyKey: key,
+        });
+      }),
+  );
+
+  server.registerTool(
+    'delete_meal_plan',
+    {
+      title: 'Delete a meal plan',
+      description:
+        'Soft-delete a meal plan with its meals (both disappear from listings; the plan can ' +
+        'be restored within 30 days). DESTRUCTIVE — calling without `previewId` deletes ' +
+        'nothing and returns a preview of what would be affected. Show the preview to the ' +
+        'human, wait for an explicit "yes" / "подтверждаю", then call again with that ' +
+        '`previewId` (single-use, expires in 10 minutes).',
+      inputSchema: {
+        planId: uuid.describe('Meal plan UUID'),
+        previewId: previewIdArg,
+        idempotencyKey,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    ({ planId, previewId, idempotencyKey: key }) =>
+      runTool(async () => {
+        await ensureConfirmed(gate, 'delete_meal_plan', previewId, () =>
+          deleteMealPlanPreview(client, planId),
+        );
+        return client.delete(`${PLANS_PATH}/${encodeURIComponent(planId)}`, {
+          idempotencyKey: key,
+        });
+      }),
+  );
 
   server.registerTool(
     'remove_meal_plan_item',
@@ -315,21 +580,58 @@ export function registerWriteTools(server: McpServer, client: WriteClient): void
       title: 'Remove a plan item',
       description:
         'Remove one meal from a plan (soft delete; the row is kept for history). The ' +
-        'shopping list stops counting it. Fails with code `not_found` when the item is ' +
-        'already gone or belongs to another plan.',
+        'shopping list stops counting it. DESTRUCTIVE — calling without `previewId` removes ' +
+        'nothing and returns a preview of the meal that would be removed. Show the preview ' +
+        'to the human, wait for an explicit "yes" / "подтверждаю", then call again with ' +
+        'that `previewId` (single-use, expires in 10 minutes).',
       inputSchema: {
         planId: uuid.describe('Meal plan UUID'),
         itemId: uuid.describe('Plan item UUID'),
+        previewId: previewIdArg,
         idempotencyKey,
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
-    ({ planId, itemId, idempotencyKey: key }) =>
-      runTool(() =>
-        client.delete(
+    ({ planId, itemId, previewId, idempotencyKey: key }) =>
+      runTool(async () => {
+        await ensureConfirmed(gate, 'remove_meal_plan_item', previewId, () =>
+          removeItemPreview(client, planId, itemId),
+        );
+        return client.delete(
           `${PLANS_PATH}/${encodeURIComponent(planId)}/items/${encodeURIComponent(itemId)}`,
           { idempotencyKey: key },
-        ),
-      ),
+        );
+      }),
+  );
+
+  server.registerTool(
+    'regenerate_shopping_list',
+    {
+      title: 'Regenerate a shopping list',
+      description:
+        'Recompute the shopping list of a meal plan from its current meals, replacing the ' +
+        'existing lines (checked ticks survive for unchanged ingredient+unit lines). ' +
+        'DESTRUCTIVE — calling without `previewId` changes nothing and returns a preview of ' +
+        'the lines that would be replaced. Show the preview to the human, wait for an ' +
+        'explicit "yes" / "подтверждаю", then call again with that `previewId` (single-use, ' +
+        'expires in 10 minutes).',
+      inputSchema: {
+        planId: uuid.describe('Meal plan UUID'),
+        previewId: previewIdArg,
+        idempotencyKey,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    ({ planId, previewId, idempotencyKey: key }) =>
+      runTool(async () => {
+        await ensureConfirmed(gate, 'regenerate_shopping_list', previewId, () =>
+          regeneratePreview(client, planId),
+        );
+        return client.post(
+          `${PLANS_PATH}/${encodeURIComponent(planId)}/shopping-list/regenerate`,
+          undefined,
+          { idempotencyKey: key },
+        );
+      }),
   );
 }
