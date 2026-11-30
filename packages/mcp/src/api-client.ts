@@ -120,6 +120,14 @@ export interface RationoClientOptions extends RationoConfig {
   fetchImpl?: typeof fetch;
 }
 
+/** Per-call request options that must not leak into tool arguments. */
+export interface RequestOptions {
+  /** JSON body for POST/PATCH. Serialized by the client, never by the caller. */
+  body?: unknown;
+  /** Optimistic-concurrency token; sent as `If-Match: <n>` (contract §4). */
+  version?: number;
+}
+
 interface ApiEnvelope<T> {
   success?: boolean;
   data?: T;
@@ -127,7 +135,7 @@ interface ApiEnvelope<T> {
 }
 
 /**
- * Minimal read-only REST client.
+ * Minimal REST client.
  *
  * Deliberately knows nothing about domain rules: it builds a URL, attaches the
  * credentials from configuration, and unwraps `{success, data}`.
@@ -143,18 +151,42 @@ export class RationoApiClient {
   }
 
   async get<T>(path: string): Promise<T> {
+    return this.request<T>('GET', path);
+  }
+
+  async post<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>('POST', path, { body });
+  }
+
+  async patch<T>(path: string, body?: unknown, version?: number): Promise<T> {
+    return this.request<T>('PATCH', path, { body, version });
+  }
+
+  async delete<T>(path: string): Promise<T> {
+    return this.request<T>('DELETE', path);
+  }
+
+  private async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
     const url = `${this.config.apiUrl}${path}`;
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.config.agentToken) headers.Authorization = `Bearer ${this.config.agentToken}`;
     // Dev-mode identity is only sent when no bearer is configured.
     if (!this.config.agentToken && this.config.userId) headers['X-User-Id'] = this.config.userId;
+    if (options.version !== undefined) headers['If-Match'] = String(options.version);
+
+    const init: RequestInit = { method, headers };
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(options.body);
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+    init.signal = controller.signal;
 
     let response: Response;
     try {
-      response = await this.fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
+      response = await this.fetchImpl(url, init);
     } catch (error) {
       const reason = controller.signal.aborted
         ? `Rationo API did not respond within ${this.config.timeoutMs}ms.`
@@ -162,6 +194,7 @@ export class RationoApiClient {
       throw new RationoApiError('network_error', reason, 0, {
         cause: error instanceof Error ? error.name : 'unknown',
         url: path,
+        method,
       });
     } finally {
       clearTimeout(timer);
@@ -180,6 +213,9 @@ export class RationoApiClient {
     if (!response.ok) {
       throw toApiError(response.status, body, response.headers.get('Retry-After'));
     }
+
+    // A successful mutation may legitimately return an empty body.
+    if (raw === '') return undefined as T;
 
     const envelope = (body ?? {}) as ApiEnvelope<T>;
     if (envelope.data === undefined) {

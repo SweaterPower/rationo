@@ -78,17 +78,16 @@ describe('createServer', () => {
     const client = await connectClient(apiClient);
 
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual([
+    const readTools = tools.filter((tool) => tool.annotations?.readOnlyHint === true);
+    expect(readTools.map((tool) => tool.name).sort()).toEqual([
       'get_meal_plan',
       'get_recipe',
       'list_meal_plans',
       'list_recipes',
       'list_shopping_list',
     ]);
-    // Read tools must not appear as mutating to a client that gates writes.
-    for (const tool of tools) {
-      expect(tool.annotations?.readOnlyHint).toBe(true);
-    }
+    // The full catalogue: reads plus the R-3.4 writes (write-tools.test.ts).
+    expect(tools).toHaveLength(11);
   });
 });
 

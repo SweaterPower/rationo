@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ReadClient } from '../tools.js';
+import type { WriteClient } from '../tools.js';
 import { createServer } from '../server.js';
 import { SERVER_NAME, SERVER_VERSION } from '../server-info.js';
 
@@ -14,7 +14,10 @@ const openConnections: Array<{ close: () => Promise<void> }> = [];
  */
 const unusedClient = {
   get: () => Promise.reject(new Error('no network in handshake test')),
-} as unknown as ReadClient;
+  post: () => Promise.reject(new Error('no network in handshake test')),
+  patch: () => Promise.reject(new Error('no network in handshake test')),
+  delete: () => Promise.reject(new Error('no network in handshake test')),
+} as unknown as WriteClient;
 
 async function connectClient(): Promise<Client> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

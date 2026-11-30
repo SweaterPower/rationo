@@ -3,38 +3,54 @@ import { z } from 'zod';
 import { RationoApiError } from './api-client.js';
 
 /**
- * Read tools (task R-3.3).
+ * Read tools (R-3.3) and write tools (R-3.4).
  *
- * Every tool is a thin wrapper over one REST read: validate arguments with Zod,
+ * Every tool is a thin wrapper over one REST call: validate arguments with Zod,
  * call the API, hand the raw entity back as JSON. No caching and no derived
- * logic — the backend stays the single source of truth (`docs/llm-agent-contract.md` §1).
+ * logic — the backend stays the single source of truth
+ * (`docs/llm-agent-contract.md` §1).
  *
  * Names follow the tool catalog in `docs/mcp-strategy.md` §4. Paths follow the
  * routes that actually exist today (`/api/planner/*`); the doc's `/v1/...`
  * spelling is not implemented yet (tracked as R-B6).
+ *
+ * Write tools carry no domain rules of their own: ownership, plan-range checks
+ * and cell uniqueness are enforced by the API and surface here as typed errors.
+ * Confirmation gating for destructive tools is R-3.6, idempotency keys R-3.5.
  */
 const RECIPES_PATH = '/api/planner/recipes';
 const PLANS_PATH = '/api/planner/plans';
 
 const uuid = z.string().uuid();
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD');
+const mealSlot = z.enum(['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2']);
 
 /** Just the read capability a tool needs; keeps tests free of a real client. */
 export interface ReadClient {
   get<T>(path: string): Promise<T>;
 }
 
+/** Full surface the write tools need; the API client implements both. */
+export interface WriteClient extends ReadClient {
+  post<T>(path: string, body?: unknown): Promise<T>;
+  patch<T>(path: string, body?: unknown, version?: number): Promise<T>;
+  delete<T>(path: string): Promise<T>;
+}
+
 function textResult(payload: unknown) {
+  // `undefined` means the API answered a mutation with an empty body; `null` is
+  // the tool-level "nothing to return" so the content block stays valid JSON.
   return {
-    content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }],
+    content: [{ type: 'text' as const, text: JSON.stringify(payload ?? null, null, 2) }],
   };
 }
 
 /**
- * Runs one API read, converting a typed REST failure into a tool result with
+ * Runs one API call, converting a typed REST failure into a tool result with
  * `isError: true`. The SDK leaves `isError` results alone, so the agent gets a
  * machine-readable code instead of an MCP protocol error.
  */
-async function readTool<T>(fn: () => Promise<T>) {
+async function runTool<T>(fn: () => Promise<T>) {
   try {
     return textResult(await fn());
   } catch (error) {
@@ -66,7 +82,7 @@ export function registerReadTools(server: McpServer, client: ReadClient): void {
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    () => readTool(() => client.get(RECIPES_PATH)),
+    () => runTool(() => client.get(RECIPES_PATH)),
   );
 
   server.registerTool(
@@ -77,7 +93,7 @@ export function registerReadTools(server: McpServer, client: ReadClient): void {
       inputSchema: { recipeId: uuid.describe('Recipe UUID') },
       annotations: { readOnlyHint: true },
     },
-    ({ recipeId }) => readTool(() => client.get(`${RECIPES_PATH}/${encodeURIComponent(recipeId)}`)),
+    ({ recipeId }) => runTool(() => client.get(`${RECIPES_PATH}/${encodeURIComponent(recipeId)}`)),
   );
 
   server.registerTool(
@@ -90,7 +106,7 @@ export function registerReadTools(server: McpServer, client: ReadClient): void {
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    () => readTool(() => client.get(PLANS_PATH)),
+    () => runTool(() => client.get(PLANS_PATH)),
   );
 
   server.registerTool(
@@ -103,7 +119,7 @@ export function registerReadTools(server: McpServer, client: ReadClient): void {
       inputSchema: { planId: uuid.describe('Meal plan UUID') },
       annotations: { readOnlyHint: true },
     },
-    ({ planId }) => readTool(() => client.get(`${PLANS_PATH}/${encodeURIComponent(planId)}`)),
+    ({ planId }) => runTool(() => client.get(`${PLANS_PATH}/${encodeURIComponent(planId)}`)),
   );
 
   server.registerTool(
@@ -117,6 +133,159 @@ export function registerReadTools(server: McpServer, client: ReadClient): void {
       annotations: { readOnlyHint: true },
     },
     ({ planId }) =>
-      readTool(() => client.get(`${PLANS_PATH}/${encodeURIComponent(planId)}/shopping-list`)),
+      runTool(() => client.get(`${PLANS_PATH}/${encodeURIComponent(planId)}/shopping-list`)),
+  );
+}
+
+/** Recipe fields a create/update may set; mirrors `createRecipeSchema` in the API. */
+const recipeFields = {
+  title: z.string().min(1).max(500).describe('Recipe title'),
+  servings: z.number().int().min(1).max(100).nullable().optional(),
+  prepTimeMinutes: z.number().int().min(0).max(10_000).nullable().optional(),
+  cookTimeMinutes: z.number().int().min(0).max(10_000).nullable().optional(),
+  ingredients: z
+    .array(z.string().max(500))
+    .max(200)
+    .optional()
+    .describe('One free-text line per ingredient'),
+  instructions: z.array(z.string().max(2000)).max(100).optional(),
+  cuisine: z.array(z.string().max(100)).max(20).optional(),
+  dietLabels: z.array(z.string().max(100)).max(20).optional(),
+  nutritionClaimed: z.record(z.string(), z.unknown()).nullable().optional(),
+  sourceUrl: z.string().url().max(2000).nullable().optional(),
+  imageUrl: z.string().url().max(2000).nullable().optional(),
+};
+
+/**
+ * Write tools (task R-3.4).
+ *
+ * Each one is a single REST mutation. They intentionally do not read-then-write
+ * on the agent's behalf: the contract (§1) makes the agent do the fresh read and
+ * pass the version back, so a lost race surfaces as `conflict` instead of being
+ * silently overwritten. `remove_meal_plan_item` is a soft delete server-side.
+ */
+export function registerWriteTools(server: McpServer, client: WriteClient): void {
+  server.registerTool(
+    'create_recipe',
+    {
+      title: 'Create recipe',
+      description:
+        'Create a recipe owned by the authenticated user. Only `title` is required; ' +
+        'omitted list fields default to empty arrays. Returns the created recipe with ' +
+        'its `id` and `version`.',
+      inputSchema: recipeFields,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    (args) => runTool(() => client.post(RECIPES_PATH, args)),
+  );
+
+  server.registerTool(
+    'update_recipe',
+    {
+      title: 'Update recipe',
+      description:
+        'Patch fields of an existing recipe. Read the recipe first, then pass its `version`: ' +
+        'the update is applied only if the stored version still matches, otherwise the tool ' +
+        'fails with code `conflict` and returns both versions. Omitted fields are left alone.',
+      inputSchema: {
+        recipeId: uuid.describe('Recipe UUID'),
+        version: z.number().int().min(1).describe('Version you read; guards against lost updates'),
+        ...recipeFields,
+        title: recipeFields.title.optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    ({ recipeId, version, ...patch }) =>
+      runTool(() =>
+        client.patch(`${RECIPES_PATH}/${encodeURIComponent(recipeId)}`, patch, version),
+      ),
+  );
+
+  server.registerTool(
+    'create_meal_plan',
+    {
+      title: 'Create meal plan',
+      description:
+        'Create an active meal plan for a date range (inclusive). `endDate` must not be ' +
+        'before `startDate`. Returns the plan with its `id` and `version`.',
+      inputSchema: {
+        title: z.string().max(255).nullable().optional(),
+        startDate: isoDate.describe('First day, YYYY-MM-DD'),
+        endDate: isoDate.describe('Last day, YYYY-MM-DD'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    (args) => runTool(() => client.post(PLANS_PATH, args)),
+  );
+
+  server.registerTool(
+    'add_meal_plan_item',
+    {
+      title: 'Place a meal in a plan cell',
+      description:
+        'Place a recipe into one (date, meal slot) cell of a plan. A cell holds one meal: ' +
+        'if it is already taken the tool fails with code `conflict` — move or remove that ' +
+        'item first instead of overwriting it. The date must fall inside the plan range.',
+      inputSchema: {
+        planId: uuid.describe('Meal plan UUID'),
+        recipeId: uuid.describe('Recipe UUID to place'),
+        date: isoDate.describe('Day inside the plan range, YYYY-MM-DD'),
+        mealSlot: mealSlot.describe('Meal slot of the cell'),
+        servingsPlanned: z.number().int().min(1).max(50).optional().describe('Defaults to 1'),
+        notes: z.string().max(1000).nullable().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    ({ planId, ...body }) =>
+      runTool(() => client.post(`${PLANS_PATH}/${encodeURIComponent(planId)}/items`, body)),
+  );
+
+  server.registerTool(
+    'update_meal_plan_item',
+    {
+      title: 'Move or edit a plan item',
+      description:
+        'Move an item to another (date, meal slot) cell, or change its planned servings and ' +
+        'notes. Moving onto an occupied cell fails with code `conflict`. At least one field ' +
+        'besides the ids is required.',
+      inputSchema: {
+        planId: uuid.describe('Meal plan UUID'),
+        itemId: uuid.describe('Plan item UUID'),
+        date: isoDate.optional().describe('New day, YYYY-MM-DD'),
+        mealSlot: mealSlot.optional().describe('New meal slot'),
+        servingsPlanned: z.number().int().min(1).max(50).optional(),
+        notes: z.string().max(1000).nullable().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    ({ planId, itemId, ...patch }) =>
+      runTool(() =>
+        client.patch(
+          `${PLANS_PATH}/${encodeURIComponent(planId)}/items/${encodeURIComponent(itemId)}`,
+          patch,
+        ),
+      ),
+  );
+
+  server.registerTool(
+    'remove_meal_plan_item',
+    {
+      title: 'Remove a plan item',
+      description:
+        'Remove one meal from a plan (soft delete; the row is kept for history). The ' +
+        'shopping list stops counting it. Fails with code `not_found` when the item is ' +
+        'already gone or belongs to another plan.',
+      inputSchema: {
+        planId: uuid.describe('Meal plan UUID'),
+        itemId: uuid.describe('Plan item UUID'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    ({ planId, itemId }) =>
+      runTool(() =>
+        client.delete(
+          `${PLANS_PATH}/${encodeURIComponent(planId)}/items/${encodeURIComponent(itemId)}`,
+        ),
+      ),
   );
 }

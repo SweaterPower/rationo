@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { RationoApiClient, RationoApiError } from './api-client.js';
 import { loadConfig } from './config.js';
 import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from './server-info.js';
-import { registerReadTools, type ReadClient } from './tools.js';
+import { registerReadTools, registerWriteTools, type WriteClient } from './tools.js';
 
 export interface CreateServerOptions {
   /** Overrides for tests; production code never passes these. */
@@ -13,7 +13,7 @@ export interface CreateServerOptions {
    * the client is built from environment configuration on first tool call
    * (secrets never come from tool arguments — `docs/llm-agent-contract.md` §2).
    */
-  client?: ReadClient;
+  client?: WriteClient;
 }
 
 /**
@@ -24,10 +24,10 @@ export interface CreateServerOptions {
  * over stdio") still has to hold. A missing config therefore fails the tool
  * call, not the process.
  */
-class DeferredClient implements ReadClient {
+class DeferredClient implements WriteClient {
   private real?: RationoApiClient;
 
-  async get<T>(path: string): Promise<T> {
+  private async resolve(): Promise<RationoApiClient> {
     if (!this.real) {
       try {
         this.real = new RationoApiClient(loadConfig());
@@ -39,7 +39,23 @@ class DeferredClient implements ReadClient {
         );
       }
     }
-    return this.real.get<T>(path);
+    return this.real;
+  }
+
+  async get<T>(path: string): Promise<T> {
+    return (await this.resolve()).get<T>(path);
+  }
+
+  async post<T>(path: string, body?: unknown): Promise<T> {
+    return (await this.resolve()).post<T>(path, body);
+  }
+
+  async patch<T>(path: string, body?: unknown, version?: number): Promise<T> {
+    return (await this.resolve()).patch<T>(path, body, version);
+  }
+
+  async delete<T>(path: string): Promise<T> {
+    return (await this.resolve()).delete<T>(path);
   }
 }
 
@@ -47,8 +63,9 @@ class DeferredClient implements ReadClient {
  * Builds the MCP server. Side-effect free so tests can attach an in-memory
  * transport instead of stdio.
  *
- * Tool surface so far: the read tools from R-3.3. Write tools land in R-3.4 and
- * destructive ones in R-3.6, so `tools/list` only advertises what exists.
+ * Tool surface so far: read tools (R-3.3) and the non-destructive writes (R-3.4).
+ * Destructive delete/regenerate tools with their confirmation gate land in R-3.6,
+ * so `tools/list` only advertises what exists.
  */
 export function createServer(options: CreateServerOptions = {}): McpServer {
   const server = new McpServer(
@@ -61,7 +78,9 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
     },
   );
 
-  registerReadTools(server, options.client ?? new DeferredClient());
+  const client = options.client ?? new DeferredClient();
+  registerReadTools(server, client);
+  registerWriteTools(server, client);
 
   return server;
 }
