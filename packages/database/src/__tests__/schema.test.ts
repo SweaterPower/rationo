@@ -65,6 +65,23 @@ describe('@rationo/database schema', () => {
     expect(columns).toContain('notes');
   });
 
+  it('mealPlanItems enforces one live meal per (plan, date, slot)', async () => {
+    const { getTableConfig } = await import('drizzle-orm/pg-core');
+    const { mealPlanItems } = await import('../schema');
+    const config = getTableConfig(mealPlanItems);
+    const cellIndex = config.indexes.find((i) => i.config.name === 'uq_meal_plan_items_cell');
+
+    expect(cellIndex).toBeTruthy();
+    expect(cellIndex!.config.unique).toBe(true);
+    expect(cellIndex!.config.columns.map((c: any) => c.name)).toEqual([
+      'meal_plan_id',
+      'date',
+      'meal_slot',
+    ]);
+    // Partial index: a soft-deleted item frees its cell instead of blocking it.
+    expect(cellIndex!.config.where).toBeTruthy();
+  });
+
   it('exports functions from index', async () => {
     const index = await import('../index');
     expect(index.getDb).toBeDefined();

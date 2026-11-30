@@ -41,7 +41,7 @@
 | R-4.1 | todo | solar | R-3.7 | agent-skills/rationo | SKILL.md соответствует реальным именам tools |
 | R-4.2 | todo | flash | R-4.1 | agent-skills/rationo | Playbook подтверждений и восстановления после ошибок (409/429/412) |
 | R-4.3 | todo | solar | R-4.1 | agent-skills | Инструкции установки для OpenClaw, Claude Desktop, Cursor |
-| R-B1 | todo | flash | — | packages/database, apps/api/src/planner | UNIQUE(meal_plan_id, date, meal_slot) + 23505 → 409 в addItem/updateItem; тест на занятую ячейку |
+| R-B1 | review | flash | — | packages/database, apps/api/src/planner | UNIQUE(meal_plan_id, date, meal_slot) + 23505 → 409 в addItem/updateItem; тест на занятую ячейку |
 | R-B3 | todo | flash | — | apps/api/src/planner | Соль/специи в shopping-list показываются в tsp/tbsp, а не в ml; тест на конвертацию |
 | R-B6 | todo | solar | — | docs/llm-agent-contract.md | Контракт и реальные префиксы роутов согласованы (проверить, что уже поправлено) |
 | R-I1 | done | flash | — | docker/Dockerfile, package.json | COPY манифеста mcp добавлен поимённо (glob нельзя: Docker склеивает бейзнеймы), дубль SDK из корня убран. Хозяин разрешил 29.11 20:52 UTC |
@@ -55,6 +55,10 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-30 08:14 UTC · R-B1 · todo → doing · Смена взяла защиту ячейки: `UNIQUE(meal_plan_id, date, meal_slot) WHERE deleted_at IS NULL` уже стоит (2a35e45), проверяю 23505 → 409 в addItem/updateItem и добираю отсутствующий тест на занятую ячейку (включая гонку мимо пре-чека).
+- 2026-11-30 08:18 UTC · R-B1 · doing → review · Готово: `mapCellConstraintError` вынесена из сервиса — читает `23505` и с самого ошибки, и из `cause` (Drizzle оборачивает драйвер), транслит только `uq_meal_plan_items_cell`, чужие unique-violation остаются багом; `updateItem` больше не тянет текущую ячейку дважды. Тесты: unit на все ветки маппинга (5), integration-гонка двух `addItem` в одну ячейку даёт ровно один 201 и один 409 (не 500), schema-тест на partial unique index по (meal_plan_id, date, meal_slot). Живой curl: дубль-add → 409, перенос на занятую → 409, на свободную → 200, возврат в свою старую → 200. Гейты lint/format/typecheck/test/build зелёные.
+- 2026-11-30 08:18 UTC · R-B1 · заметка · Не блокирует: сама защита ячейки стояла с 2a35e45 (unique index + пре-чек), задача закрыла непротестированную половину — путь `23505`, который срабатывает только в гонке мимо пре-чека.
 
 - 2026-11-30 06:11 UTC · R-3.5 · review → done · Ревью 8514a35: контракты не нарушены — `version` идёт `If-Match` (contract §4), `idempotencyKey` — `Idempotency-Key` и вырезается из тела (§6), `version_conflict`/`duplicate` маппятся в `conflict`/`already_exists` с `current`/`your_version` (§4, §6), 401 больше не зовёт ретраить (§12), 400 разворачивается в `invalid_params` + `details.fields`; tools остаются тонким адаптером без доменных правил (architecture §8). Тесты на новое поведение есть (заголовки на create/update/delete, чистое тело, отсутствие заголовка без ключа, отказ на не-uuid, 400 issues, in-flight 409); scope не превышен (`packages/mcp` + backlog/decisions). Гейты: 47 тестов пакета, typecheck/lint/prettier зелёные.
 

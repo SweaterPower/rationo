@@ -15,6 +15,26 @@ import { getDb, recipes, mealPlans, mealPlanItems, shoppingListItems } from '@ra
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { buildShoppingList, shoppingLineKey } from './shopping-list.js';
 
+/** Name of the partial unique index that makes a plan cell hold one live meal. */
+export const CELL_UNIQUE_CONSTRAINT = 'uq_meal_plan_items_cell';
+
+/**
+ * Translate a unique-violation on the cell index into a 409 domain error.
+ * Postgres.js reports `23505` on the error itself; Drizzle can wrap driver
+ * errors, so the cause chain is checked too. When the driver names the
+ * constraint, only the cell index is translated — any other unique violation
+ * stays a bug, not a "slot is taken" response.
+ */
+export function mapCellConstraintError(err: unknown): unknown {
+  const error = err as { code?: string; constraint_name?: string; cause?: unknown } | null;
+  const cause = error?.cause as { code?: string; constraint_name?: string } | undefined;
+  const code = error?.code ?? cause?.code;
+  if (code !== '23505') return err;
+  const constraint = error?.constraint_name ?? cause?.constraint_name;
+  if (constraint && constraint !== CELL_UNIQUE_CONSTRAINT) return err;
+  return new PlannerError('That slot already has a meal. Remove it first, or move it.', 409);
+}
+
 export interface RecipeInput {
   title: string;
   servings?: number | null;
@@ -429,13 +449,9 @@ export class PlannerService {
     }
   }
 
-  /** Translate a unique-violation on the cell index into a 409 domain error. */
+  /** See {@link mapCellConstraintError}. */
   private mapCellConflict(err: unknown): unknown {
-    const code = (err as { code?: string } | null)?.code;
-    if (code === '23505') {
-      return new PlannerError('That slot already has a meal. Remove it first, or move it.', 409);
-    }
-    return err;
+    return mapCellConstraintError(err);
   }
 
   async updateItem(
@@ -459,10 +475,11 @@ export class PlannerService {
 
     // If the cell is changing, make sure the destination is free.
     if (set.date !== undefined || set.mealSlot !== undefined) {
+      const current = await this.getItemCell(planId, itemId);
       await this.assertCellFree(
         planId,
-        (set.date as string) ?? (await this.getItemCell(planId, itemId)).date,
-        (set.mealSlot as string) ?? (await this.getItemCell(planId, itemId)).mealSlot,
+        (set.date as string) ?? current.date,
+        (set.mealSlot as string) ?? current.mealSlot,
         itemId,
       );
     }

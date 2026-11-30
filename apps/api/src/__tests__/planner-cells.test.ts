@@ -99,6 +99,34 @@ describeIf('planner cell uniqueness (integration, real Postgres)', () => {
     ).rejects.toMatchObject({ status: 409 });
   });
 
+  it('rejects a racing second insert with 409 instead of a 500', async () => {
+    // Two requests that both pass the friendly pre-check: the DB constraint is
+    // the real guard, and its 23505 must surface as 409 on the loser.
+    const { PlannerService, PlannerError } = await import('../planner/service.js');
+    const planner = new PlannerService();
+
+    const attempts = await Promise.allSettled([
+      planner.addItem(TEST_USER_ID, planId, {
+        recipeId,
+        date: '2026-02-03',
+        mealSlot: 'breakfast',
+      }),
+      planner.addItem(TEST_USER_ID, planId, {
+        recipeId,
+        date: '2026-02-03',
+        mealSlot: 'breakfast',
+      }),
+    ]);
+
+    const ok = attempts.filter((a) => a.status === 'fulfilled');
+    const rejected = attempts.filter((a) => a.status === 'rejected');
+    expect(ok).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    const err = (rejected[0] as PromiseRejectedResult).reason;
+    expect(err).toBeInstanceOf(PlannerError);
+    expect((err as InstanceType<typeof PlannerError>).status).toBe(409);
+  });
+
   it('soft-deletes a plan (hides it) and restores it', async () => {
     const { PlannerService } = await import('../planner/service.js');
     const planner = new PlannerService();
