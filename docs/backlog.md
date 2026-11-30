@@ -41,7 +41,7 @@
 | R-4.1 | todo | solar | R-3.7 | agent-skills/rationo | SKILL.md соответствует реальным именам tools |
 | R-4.2 | todo | flash | R-4.1 | agent-skills/rationo | Playbook подтверждений и восстановления после ошибок (409/429/412) |
 | R-4.3 | todo | solar | R-4.1 | agent-skills | Инструкции установки для OpenClaw, Claude Desktop, Cursor |
-| R-B1 | review | flash | — | packages/database, apps/api/src/planner | UNIQUE(meal_plan_id, date, meal_slot) + 23505 → 409 в addItem/updateItem; тест на занятую ячейку |
+| R-B1 | done | flash | — | packages/database, apps/api/src/planner | UNIQUE(meal_plan_id, date, meal_slot) + 23505 → 409 в addItem/updateItem; тест на занятую ячейку |
 | R-B3 | review | flash | — | apps/api/src/planner | Соль/специи в shopping-list показываются в tsp/tbsp, а не в ml; тест на конвертацию |
 | R-B6 | todo | solar | — | docs/llm-agent-contract.md | Контракт и реальные префиксы роутов согласованы (проверить, что уже поправлено) |
 | R-I1 | done | flash | — | docker/Dockerfile, package.json | COPY манифеста mcp добавлен поимённо (glob нельзя: Docker склеивает бейзнеймы), дубль SDK из корня убран. Хозяин разрешил 29.11 20:52 UTC |
@@ -55,6 +55,10 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-30 13:05 UTC · R-B1 · review → done · Ревью 63fed89: контракты не нарушены — 409 на занятую ячейку не выдаёт себя за версионный конфликт и не течёт драйвером, чужой `23505` остаётся 500-багом (contract §4/§6 не подменяются, architecture §51 «one live meal per cell» соблюдён). Тесты на новое поведение есть и покрывают именно непротестированную половину: 5 unit на ветки маппинга (голый 23505, ошибка внутри `cause`, 23505 без имени constraint, чужой constraint, не-23505/null), integration-гонка двух `addItem` в одну ячейку (ровно один успех и один 409), schema-тест на partial unique index по (meal_plan_id, date, meal_slot) с `WHERE deleted_at IS NULL`. Прогнал всё сам: 228 тестов зелёные с живым Postgres (включая 7 integration по ячейкам), lint/format/typecheck/build чистые; живой curl — дубль-add → 409, перенос на занятую → 409, на свободную → 200. Scope не превышен (`packages/database`, `apps/api/src/planner` + тесты рядом).
+
+- 2026-11-30 13:05 UTC · R-B1 · заметка · Не блокирует: тело 409 при занятой ячейке отдаётся как `{success:false, error:"<человеческий текст>"}`, без машинного тега, поэтому MCP-клиент кладёт его в общий `conflict` — агент не отличит «ячейка занята» от версионного конфликта иначе как по тексту. Контракт §12 такого кода не описывает, так что это не нарушение, но при работах над R-4.2 стоит дать ячейке свой тег (например `cell_occupied`).
 
 - 2026-11-30 12:12 UTC · R-B3 · doing → review · Ложки не схлопываются в ml: живой список отдаёт «Salt 2 tsp», «Ground Black Pepper 1 tsp», «Olive Oil 4 tbsp», а молоко/мука остаются в ml. Базовая нормализация стояла с 72bfbd9, задача закрыла непроверенную половину: 4 теста на собранный список (в т.ч. масштабирование по порциям и запрет склейки tsp с tbsp) и 1 на категории. Живая проба вскрыла смежный баг — голый `pepper` сидел в правиле produce раньше spices, поэтому молотый перец уезжал в «Овощи»; теперь produce держит только болгарские перцы, а spices — перечные варианты. Гейты lint/format/typecheck/test/build зелёные (api 133 теста, mcp 66), API пересобран, живая проверка после пересборки. Коммит f323354.
 
