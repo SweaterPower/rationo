@@ -55,6 +55,15 @@ describe('normalizeIngredientName', () => {
 });
 
 describe('categorizeIngredient', () => {
+  it('keeps ground/black pepper with spices but bell peppers with produce', () => {
+    expect(categorizeIngredient('ground black pepper')).toBe('spices');
+    expect(categorizeIngredient('black pepper')).toBe('spices');
+    expect(categorizeIngredient('salt')).toBe('spices');
+    expect(categorizeIngredient('cayenne pepper')).toBe('spices');
+    expect(categorizeIngredient('bell pepper')).toBe('produce');
+    expect(categorizeIngredient('red pepper')).toBe('produce');
+  });
+
   it('assigns categories by keyword', () => {
     expect(categorizeIngredient('chicken breast')).toBe('meat');
     expect(categorizeIngredient('olive oil')).toBe('pantry');
@@ -114,6 +123,84 @@ describe('buildShoppingList', () => {
       },
     ]);
     expect(list.map((l) => l.category)).toEqual(['produce', 'meat', 'spices']);
+  });
+
+  it('lists salt and spices in spoons, never in millilitres', () => {
+    const list = buildShoppingList([
+      {
+        title: 'Spiced chicken',
+        servings: 2,
+        ingredients: [
+          '1 tsp salt',
+          '1/2 tsp ground black pepper',
+          '1 tbsp paprika',
+          '2 tbsp olive oil',
+        ],
+        servingsPlanned: 2,
+      },
+    ]);
+
+    const salt = list.find((l) => l.name.toLowerCase() === 'salt');
+    const pepper = list.find((l) => l.name.toLowerCase().includes('pepper'));
+    const paprika = list.find((l) => l.name.toLowerCase() === 'paprika');
+    const oil = list.find((l) => l.name.toLowerCase() === 'olive oil');
+
+    expect({ quantity: salt!.quantity, unit: salt!.unit }).toEqual({ quantity: 1, unit: 'tsp' });
+    expect({ quantity: pepper!.quantity, unit: pepper!.unit }).toEqual({
+      quantity: 0.5,
+      unit: 'tsp',
+    });
+    expect({ quantity: paprika!.quantity, unit: paprika!.unit }).toEqual({
+      quantity: 1,
+      unit: 'tbsp',
+    });
+    expect({ quantity: oil!.quantity, unit: oil!.unit }).toEqual({ quantity: 2, unit: 'tbsp' });
+    // The whole point of the task: no "5 ml salt" and no "15 ml paprika".
+    expect(list.some((l) => l.unit === 'ml')).toBe(false);
+  });
+
+  it('keeps spoons when a recipe is scaled by servings planned', () => {
+    const list = buildShoppingList([
+      {
+        title: 'A',
+        servings: 2,
+        ingredients: ['1 tsp salt', '1 tbsp paprika'],
+        servingsPlanned: 4,
+      },
+    ]);
+
+    const salt = list.find((l) => l.name.toLowerCase() === 'salt');
+    const paprika = list.find((l) => l.name.toLowerCase() === 'paprika');
+    expect({ quantity: salt!.quantity, unit: salt!.unit }).toEqual({ quantity: 2, unit: 'tsp' });
+    expect({ quantity: paprika!.quantity, unit: paprika!.unit }).toEqual({
+      quantity: 2,
+      unit: 'tbsp',
+    });
+  });
+
+  it('does not merge teaspoons into tablespoons or into millilitres', () => {
+    const list = buildShoppingList([
+      { title: 'A', servings: 1, ingredients: ['1 tsp salt', '1 tbsp salt'], servingsPlanned: 1 },
+    ]);
+
+    const salt = list.filter((l) => l.name.toLowerCase() === 'salt');
+    expect(salt.map((l) => [l.quantity, l.unit])).toEqual([
+      [1, 'tsp'],
+      [1, 'tbsp'],
+    ]);
+    expect(list.some((l) => l.unit === 'ml')).toBe(false);
+  });
+
+  it('still shows liquid ingredients in millilitres', () => {
+    // Guard against over-correcting: only spoons stay spoons.
+    const list = buildShoppingList([
+      { title: 'A', servings: 1, ingredients: ['200 ml milk', '1 cup water'], servingsPlanned: 1 },
+    ]);
+
+    const milk = list.find((l) => l.name.toLowerCase() === 'milk');
+    const water = list.find((l) => l.name.toLowerCase() === 'water');
+    expect({ quantity: milk!.quantity, unit: milk!.unit }).toEqual({ quantity: 200, unit: 'ml' });
+    expect({ quantity: water!.quantity, unit: water!.unit }).toEqual({ quantity: 240, unit: 'ml' });
   });
 
   it('collects original ingredient strings', () => {

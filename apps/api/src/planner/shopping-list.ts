@@ -186,7 +186,7 @@ export function normalizeIngredientName(name: string): string {
 const CATEGORY_RULES: Array<[ShoppingCategory, RegExp]> = [
   [
     'produce',
-    /\b(tomato|onion|garlic|carrot|potato|pepper|lettuce|spinach|kale|broccoli|cucumber|zucchini|celery|mushroom|avocado|lemon|lime|apple|banana|orange|berry|berries|herb|parsley|cilantro|basil|thyme|ginger|scallion|cabbage|pumpkin|squash|eggplant|corn|pea|bean\s*sprout)/i,
+    /\b(tomato|onion|garlic|carrot|potato|lettuce|spinach|kale|broccoli|cucumber|zucchini|celery|mushroom|avocado|lemon|lime|apple|banana|orange|berry|berries|herb|parsley|cilantro|basil|thyme|ginger|scallion|cabbage|pumpkin|squash|eggplant|corn|pea|bean\s*sprout|(red|green|yellow|bell|sweet)\s*peppers?)/i,
   ],
   [
     'meat',
@@ -197,7 +197,7 @@ const CATEGORY_RULES: Array<[ShoppingCategory, RegExp]> = [
   ['bakery', /\b(bread|bun|bagel|tortilla|pita|baguette|croissant|pastry)/i],
   [
     'spices',
-    /\b(salt|pepper|cumin|paprika|cinnamon|turmeric|oregano|chili|curry|nutmeg|clove|cardamom|spice|seasoning)/i,
+    /\b(salt|pepper|peppercorn|black\s*pepper|white\s*pepper|cayenne|chili\s*flakes?|cumin|paprika|cinnamon|turmeric|oregano|chili|curry|nutmeg|clove|cardamom|spice|seasoning)/i,
   ],
   [
     'pantry',

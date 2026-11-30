@@ -42,7 +42,7 @@
 | R-4.2 | todo | flash | R-4.1 | agent-skills/rationo | Playbook подтверждений и восстановления после ошибок (409/429/412) |
 | R-4.3 | todo | solar | R-4.1 | agent-skills | Инструкции установки для OpenClaw, Claude Desktop, Cursor |
 | R-B1 | review | flash | — | packages/database, apps/api/src/planner | UNIQUE(meal_plan_id, date, meal_slot) + 23505 → 409 в addItem/updateItem; тест на занятую ячейку |
-| R-B3 | todo | flash | — | apps/api/src/planner | Соль/специи в shopping-list показываются в tsp/tbsp, а не в ml; тест на конвертацию |
+| R-B3 | doing | flash | — | apps/api/src/planner | Соль/специи в shopping-list показываются в tsp/tbsp, а не в ml; тест на конвертацию |
 | R-B6 | todo | solar | — | docs/llm-agent-contract.md | Контракт и реальные префиксы роутов согласованы (проверить, что уже поправлено) |
 | R-I1 | done | flash | — | docker/Dockerfile, package.json | COPY манифеста mcp добавлен поимённо (glob нельзя: Docker склеивает бейзнеймы), дубль SDK из корня убран. Хозяин разрешил 29.11 20:52 UTC |
 
@@ -55,6 +55,8 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-30 12:05 UTC · R-B3 · todo → doing · Смена взяла соль/специи в shopping-list: ложки не должны схлопываться в ml. Базовая правка уже в 72bfbd9 — проверяю живой список и добираю то, что она не покрыла.
 
 - 2026-11-30 11:05 UTC · R-3.6 · review → todo · Возвращено: гейт подтверждения привязан к имени tool, но не к аргументам вызова, поэтому preview одной сущности разрешает удалить другую. Проверено пробой на живом сервере: `delete_recipe` без `previewId` для рецепта A выдаёт `previewId`, а повторный вызов с этим `previewId` и `recipeId` рецепта B проходит без ошибки и делает `DELETE` по B (человеку показали «Удалить Овсянку», удалился другой рецепт). Это ровно тот сценарий, который §5 контракта требует исключить («wait for a yes before calling the mutating endpoint»), и на него нет ни одного теста: `confirmation.test.ts` проверяет только привязку к имени операции, `destructive-tools.test.ts` — только mismatch по tool. Второе: preview `delete_recipe` обещает «планы сохранят приёмы пищи, но потеряют рецепт», хотя `PlannerService.deleteRecipe` отказывает с 409, если рецепт стоит в живом плане — preview неверно описывает последствия (§5 требует faithful summary), и подтверждённый вызов падает в `conflict` вместо предупреждения. Что нужно: связать `previewId` с отпечатком аргументов (tool + id сущности/плана) в `ConfirmationGate.issue/consume` и покрыть тестом «preview A → вызов с B отклоняется»; привести warning `delete_recipe` в соответствие с 409-гардом API. Контракты в остальном не нарушены, scope не превышен (packages/mcp + docs/backlog.md + docs/decisions.md), гейты зелёные (66 тестов пакета, typecheck/lint/prettier чистые).
 
