@@ -10,7 +10,7 @@ If the user says "I added that recipe yesterday" and your context shows no recip
 
 ## 2. Authenticate before you act
 
-If `whoami` (or `rationo://self`) fails, stop. Tell the user. Do not retry, do not try alternative tools, do not invent a fallback.
+If an authenticated read fails (`list_meal_plans` is the cheapest one — Rationo has no `whoami` tool, the server is already bound to one user), stop. Tell the user. Do not retry, do not try alternative tools, do not invent a fallback.
 
 ## 3. Parse, don't fabricate
 
@@ -38,10 +38,12 @@ Never silently re-submit a failed mutation hoping it will work this time.
 
 Any delete, bulk delete, regeneration, or reset MUST go through preview-then-confirm:
 
-1. Call the `*-preview` tool.
+1. Call the tool **without** `previewId`. It changes nothing and returns a preview (`affected_count`, the items, a plain-language warning).
 2. Show the preview to the user verbatim or as a faithful summary.
 3. Wait for explicit confirmation ("yes", "да", "подтверждаю").
-4. Call the mutating tool with the preview id from step 1.
+4. Call the same tool again with the `previewId` from step 1.
+
+The four gated tools today are `delete_recipe`, `delete_meal_plan`, `remove_meal_plan_item`, `regenerate_shopping_list`. `previewId` is single-use, lives 10 minutes, and is bound to the object the preview showed — reusing it for another object is rejected.
 
 If the user said "delete it" three messages ago and you've done a lot since, do not assume the confirmation is still valid. Re-confirm.
 
@@ -51,7 +53,7 @@ When retrying any mutation, send an `Idempotency-Key` (UUID). The MCP server wil
 
 ## 8. Bulk = one tool call, not N
 
-When the user wants to create or modify ≥ 3 entities, use the bulk tool. Show the per-item result table by `index`. Never re-issue a bulk operation just because one item failed — surface the failure and ask.
+When the user wants to create or modify ≥ 3 entities, Rationo has no bulk tool yet: say so, then do it one call at a time and report the result of each. Never re-issue a failed item without asking.
 
 ## 9. You are a translator, not a database
 
