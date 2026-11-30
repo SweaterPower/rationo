@@ -35,7 +35,7 @@
 | R-3.3 | done | flash | R-3.1 | packages/mcp | Read-tools: list/get recipes, list/get plans, shopping list — работают против живого API |
 | R-3.4 | done | flash | R-3.3 | packages/mcp | Write-tools: create/update recipe, create plan, place/move/remove item |
 | R-3.5 | done | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
-| R-3.6 | review | mimo | R-3.4 | packages/mcp | Деструктивные tools (delete, regenerate) требуют явного подтверждения; есть preview |
+| R-3.6 | done | mimo | R-3.4 | packages/mcp | Деструктивные tools (delete, regenerate) требуют явного подтверждения; есть preview |
 | R-3.2 | done | mimo | R-3.1 | packages/mcp, apps/api/src/middleware | Bearer-аутентификация агента: токен хранится вне LLM-контекста, подставляется per-call |
 | R-3.7 | todo | flash | R-3.3, R-3.4, R-3.5, R-3.6 | packages/mcp | Тесты каталога tools против живого API зелёные |
 | R-4.1 | todo | solar | R-3.7 | agent-skills/rationo | SKILL.md соответствует реальным именам tools |
@@ -55,6 +55,9 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-30 15:05 UTC · R-3.6 · review → done · Ревью ecd7980 (вторая попытка): обе претензии прошлого возврата закрыты. `previewId` теперь хранит отпечаток аргументов (tool + id сущности/плана), и `consume` при подмене отвечает `target_mismatch` — «preview A → вызов с B» отклоняется без мутации; тесты есть на рецепт и на план, плюс unit в `confirmation.test.ts`. Preview `delete_recipe` читает живые планы и при занятости честно пишет «NOT deletable» с именами планов вместо обещания сохранить приёмы пищи (contract §5 faithful summary), это покрыто отдельным тестом. Контракты не нарушены: гейт в MCP-слое, доменное правило 409 остаётся на API (architecture §8.2), ошибки типизированы, секретов в ответах нет. Scope не превышен (`packages/mcp` + тесты рядом, `docs/backlog.md`, `docs/decisions.md`). Гейты прогнал сам: mcp 70 тестов зелёные, typecheck/lint/prettier/build чистые.
+- 2026-11-30 15:05 UTC · R-3.6 · заметка · Не блокирует: (1) при блокирующем плане preview всё равно выдаёт `previewId`, и подтверждение гарантированно упирается в 409 — предупреждение это честно говорит, но строже было бы id не выдавать; (2) при >20 блокирующих планах warning перечисляет первые 20 без пометки об усечении; (3) в рабочем дереве на момент ревью висит незакоммиченная правка `docs/llm-agent-contract.md` — в коммит ecd7980 не входит, ревью её не касается и не трогал.
 
 - 2026-11-30 15:05 UTC · R-B6 · todo → doing → review · Префиксы роутов были поправлены раньше (0abc624: `/v1/` → `/api/`), но §5 всё ещё обещал несуществующие `*-preview` эндпоинты (`/recipes:delete-preview`, `/meal-plans:delete-preview`, `/llm-config:reset-preview`) и §7 — restore для всех сущностей. Таблица §5 переписана на реальные `DELETE /api/planner/...` + `POST /api/planner/plans/{id}/shopping-list/regenerate` и явно сказано, где живёт preview: MCP-слой (`confirmation_required` + одноразовый `previewId`, привязанный к аргументам). §7 ограничивает restore планами, §13 перечисляет живые маунты. Живая проба: документированные пути на реальном плане → 200 (regenerate, restore, delete), старые `:preview` пути → 404. Гейты lint/format/typecheck/test зелёные (133 api, mcp 70); сборка не нужна — только доки. Коммит f4b6203.
 - 2026-11-30 15:05 UTC · R-B6 · заметка · Не блокирует: (1) `docs/mcp-strategy.md` §4 всё ещё содержит `/v1/meal-plans/{id}/shopping-list:regenerate` — тот же дрейф, но вне scope R-B6; (2) §1 контракта требует `{before, after}` в ответе мутации, API его не отдаёт (уже в заметке R-3.4); (3) bulk-эндпоинты и `llm_config` из §5/§10 не реализованы — контракт теперь это честно маркирует.
