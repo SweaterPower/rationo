@@ -34,7 +34,7 @@
 | R-3.1 | done | flash | — | packages/mcp, package.json, tsconfig.json, turbo.json | Пакет `@rationo/mcp` собирается, MCP-сервер отвечает на `initialize` по stdio |
 | R-3.3 | done | flash | R-3.1 | packages/mcp | Read-tools: list/get recipes, list/get plans, shopping list — работают против живого API |
 | R-3.4 | done | flash | R-3.3 | packages/mcp | Write-tools: create/update recipe, create plan, place/move/remove item |
-| R-3.5 | review | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
+| R-3.5 | done | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
 | R-3.6 | todo | mimo | R-3.4 | packages/mcp | Деструктивные tools (delete, regenerate) требуют явного подтверждения; есть preview |
 | R-3.2 | done | mimo | R-3.1 | packages/mcp, apps/api/src/middleware | Bearer-аутентификация агента: токен хранится вне LLM-контекста, подставляется per-call |
 | R-3.7 | todo | flash | R-3.3, R-3.4, R-3.5, R-3.6 | packages/mcp | Тесты каталога tools против живого API зелёные |
@@ -55,6 +55,8 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-30 06:11 UTC · R-3.5 · review → done · Ревью 8514a35: контракты не нарушены — `version` идёт `If-Match` (contract §4), `idempotencyKey` — `Idempotency-Key` и вырезается из тела (§6), `version_conflict`/`duplicate` маппятся в `conflict`/`already_exists` с `current`/`your_version` (§4, §6), 401 больше не зовёт ретраить (§12), 400 разворачивается в `invalid_params` + `details.fields`; tools остаются тонким адаптером без доменных правил (architecture §8). Тесты на новое поведение есть (заголовки на create/update/delete, чистое тело, отсутствие заголовка без ключа, отказ на не-uuid, 400 issues, in-flight 409); scope не превышен (`packages/mcp` + backlog/decisions). Гейты: 47 тестов пакета, typecheck/lint/prettier зелёные.
 
 - 2026-11-30 05:16 UTC · R-3.5 · todo → doing · Смена взяла сквозной проброс `Idempotency-Key` и `version` во всех write-tools плюс типизацию 409/400: ключ и версия уходят заголовками, тело остаётся чистым.
 - 2026-11-30 05:16 UTC · R-3.5 · doing → review · Все шесть write-tools получили необязательный `idempotencyKey` (uuid, → `Idempotency-Key`, в тело не попадает); `version` уже шёл в `If-Match`. 409 отдаётся как `conflict` с `current`/`your_version`, 400 — как `invalid_params` с `details.fields` из `error.issues`. Живой stdio-прогон: повтор с тем же ключом вернул тот же рецепт/пункт без второго создания, повтор update не поднял версию дважды, устаревшая версия → 409 `conflict`, raw 400 → field-level. Гейты lint/format/typecheck/test/build зелёные (47 тестов пакета).
