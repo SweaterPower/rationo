@@ -98,7 +98,8 @@ function toApiError(status: number, body: unknown, retryAfter?: string | null): 
   if (status >= 500) {
     message = 'Rationo backend error. Try again in a moment.';
   } else if (status === 401) {
-    message = 'Rationo auth expired or missing: configure RATIONO_AGENT_TOKEN (see R-3.2).';
+    message =
+      'Rationo auth expired or missing: re-authenticate (set RATIONO_AGENT_TOKEN) and retry once.';
   } else {
     message =
       [envelope.message, envelope.error]
