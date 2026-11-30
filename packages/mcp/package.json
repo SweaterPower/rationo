@@ -17,6 +17,7 @@
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
+    "test:live": "vitest run src/__tests__/catalog-live.test.ts",
     "lint": "eslint src/",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf .turbo dist"
