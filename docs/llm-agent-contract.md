@@ -73,16 +73,18 @@ Every mutable entity has a `version` integer column. Mutations require the clien
 
 ## 5. Destructive operations & confirmation
 
-Operations in this list require explicit confirmation from the human before the agent calls the mutating endpoint. The agent uses a `*-preview` endpoint first.
+Operations in this list require explicit confirmation from the human before the agent calls the mutating endpoint.
 
-| Operation | Preview endpoint | Required for |
-|---|---|---|
-| Delete recipe | `POST /recipes:delete-preview` | All deletes |
-| Delete meal plan | `POST /meal-plans:delete-preview` | All deletes |
-| Bulk delete (>1 entity) | `POST /recipes:bulk-delete-preview` | All bulk deletes |
-| Bulk create (>10 entities) | `POST /recipes:bulk-create-preview` | All bulk creates > 10 |
-| Regenerate shopping list | `POST /meal-plans/{id}/shopping-list:regenerate-preview` | Always |
-| Reset LLM config | `POST /llm-config:reset-preview` | Always |
+There are **no dedicated `*-preview` REST routes** on the API today. The REST surface exposes only the mutating endpoints; the preview is produced by the MCP layer, which reads the affected entities first and returns the preview shape below in `details` of a `confirmation_required` tool error. The agent shows it, waits for a `yes` / `подтверждаю`, then repeats the same tool call with a one-time `previewId`.
+
+| Operation | Mutating endpoint (REST) | MCP tool | Required for |
+|---|---|---|---|
+| Delete recipe | `DELETE /api/planner/recipes/{id}` | `delete_recipe` | All deletes |
+| Delete meal plan | `DELETE /api/planner/plans/{id}` | `delete_meal_plan` | All deletes |
+| Remove one meal plan item | `DELETE /api/planner/plans/{planId}/items/{itemId}` | `remove_meal_plan_item` | All removals |
+| Regenerate shopping list | `POST /api/planner/plans/{planId}/shopping-list/regenerate` | `regenerate_shopping_list` | Always |
+
+Bulk delete, bulk create (>10) and LLM config reset are **not implemented yet** and have no endpoints; they will get their own preview contract when they land. Until then an agent must not claim they exist.
 
 **Preview response shape:**
 
@@ -96,7 +98,7 @@ Operations in this list require explicit confirmation from the human before the 
 }
 ```
 
-The agent MUST show this preview verbatim (or a faithful summary) and wait for a `yes` / `подтверждаю` before calling the mutating endpoint. The mutating endpoint requires the same preview id as a body field, so a stale preview cannot be replayed.
+The agent MUST show this preview verbatim (or a faithful summary) and wait for a `yes` / `подтверждаю` before the mutating call. A `previewId` is single-use, expires after 10 minutes, and is bound to the tool name plus the arguments it was issued for: a call with missing, expired, already-used, or mismatched `previewId` is rejected instead of mutating. `recoverable_until` is only populated where a restore route exists (§7); otherwise the preview says so in `warning`.
 
 ## 6. Idempotency & collision handling
 
@@ -125,7 +127,7 @@ No entity is hard-deleted by user action. Every mutable table has:
 
 - `deleted_at TIMESTAMPTZ NULL` — set on delete.
 - All read queries filter `WHERE deleted_at IS NULL` (default scope).
-- `restore: POST /{entity}/{id}/restore` is available for 30 days.
+- `restore: POST /api/planner/plans/{id}/restore` is available for 30 days. Today only meal plans have a restore route; recipes and plan items are soft-deleted but cannot be restored yet, and their previews say so in `warning`.
 - After 30 days, a nightly job hard-deletes soft-deleted rows (deferred to a later milestone).
 
 The web UI exposes a "Recently deleted" view so the user can recover from agent mistakes.
@@ -213,7 +215,8 @@ The agent MUST NOT retry 4xx errors except 429. 4xx means "your request is wrong
 
 ## 13. Versioning & compatibility
 
-- API routes are mounted under `/api/` today. A version segment (`/v1/`) will be introduced when the contract first needs a breaking change; until then `/api/` is the current, stable surface.
+- API routes are mounted under `/api/` today: `/api/profile`, `/api/recipes`, `/api/validation`, `/api/meal-plans`, `/api/planner`. There is no `/v1/` segment — a version segment will be introduced when the contract first needs a breaking change; until then `/api/` is the current, stable surface.
+- The planner write surface lives under `/api/planner` (`/recipes`, `/plans`, `/plans/{planId}/items`, `/plans/{planId}/shopping-list`); `/api/meal-plans` is the read-side view used by the web UI.
 - New optional fields may be added without a version bump.
 - Removing or renaming a field, changing a field's type, or changing a status code requires a new version segment (`/v2/`). The old version keeps working for at least 6 months.
 - MCP tools mirror the REST routes 1:1. If a REST route deprecates, the MCP tool deprecates on the same schedule.
