@@ -7,6 +7,7 @@ import { createServer } from '../server.js';
 const openConnections: Array<{ close: () => Promise<void> }> = [];
 
 const RECIPE_ID = '600f31cd-87c6-4db6-8bcf-69b9657d09e4';
+const OTHER_RECIPE_ID = '11111111-2222-4333-8444-555555555555';
 const PLAN_ID = 'c48c5dea-9171-4997-b60e-921408425082';
 const ITEM_ID = '9f1a6c58-2f4a-4f6c-9a44-3a4d4e2b1c77';
 
@@ -75,6 +76,7 @@ function resultText(result: Awaited<ReturnType<Client['callTool']>>): any {
 }
 
 const recipe = { id: RECIPE_ID, title: 'Oatmeal', version: 1 };
+const otherRecipe = { id: OTHER_RECIPE_ID, title: 'Pancakes', version: 1 };
 const plan = {
   id: PLAN_ID,
   title: 'Week 49',
@@ -105,7 +107,10 @@ async function expectConfirmationRequired(
 
 describe('destructive tools: preview first', () => {
   it('delete_recipe previews the recipe and never mutates without confirmation', async () => {
-    const { client: apiClient, calls } = stubClient([{ body: { success: true, data: recipe } }]);
+    const { client: apiClient, calls } = stubClient([
+      { body: { success: true, data: recipe } },
+      { body: { success: true, data: [] } },
+    ]);
     const client = await connectClient(apiClient);
 
     const payload = await expectConfirmationRequired(client, 'delete_recipe', {
@@ -118,11 +123,46 @@ describe('destructive tools: preview first', () => {
       items: [{ id: RECIPE_ID, title: 'Oatmeal' }],
     });
     expect(payload.error.details.preview.warning).toMatch(/restore/i);
+    // No live plan uses it, so the preview must not promise blocked consequences.
+    expect(payload.error.details.preview.warning).not.toMatch(/409/);
     expect(payload.error.details.previewId).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     );
     // Only read-only traffic: nothing was deleted.
-    expect(calls.map((call) => call.method)).toEqual(['GET']);
+    expect(calls.map((call) => call.method)).toEqual(['GET', 'GET']);
+    expect(calls.map((call) => call.url)).toEqual([
+      `http://api.test/api/planner/recipes/${RECIPE_ID}`,
+      'http://api.test/api/planner/plans',
+    ]);
+  });
+
+  it('delete_recipe warns honestly when a live meal plan still uses the recipe', async () => {
+    const usedInPlan = {
+      id: PLAN_ID,
+      title: 'Week 49',
+      startDate: '2026-12-01',
+      endDate: '2026-12-07',
+      items: [{ id: ITEM_ID, date: '2026-12-02', mealSlot: 'dinner', recipeId: RECIPE_ID }],
+    };
+    const { client: apiClient, calls } = stubClient([
+      { body: { success: true, data: recipe } },
+      { body: { success: true, data: [{ ...usedInPlan, items: undefined, itemCount: 1 }] } },
+      { body: { success: true, data: usedInPlan } },
+    ]);
+    const client = await connectClient(apiClient);
+
+    const payload = await expectConfirmationRequired(client, 'delete_recipe', {
+      recipeId: RECIPE_ID,
+    });
+
+    // Contract §5: the preview is a faithful summary — it must not promise a
+    // delete the API will refuse with 409 while the recipe sits in a live plan.
+    expect(payload.error.details.preview.warning).toMatch(/NOT deletable/i);
+    expect(payload.error.details.preview.warning).toMatch(/Week 49/);
+    expect(payload.error.details.preview.warning).not.toMatch(/keep their placements/);
+    // Reads only — and no DELETE despite the confirmation flow.
+    expect(calls.map((call) => call.method)).toEqual(['GET', 'GET', 'GET']);
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
   });
 
   it('delete_meal_plan previews the plan and its meals with a recovery window', async () => {
@@ -186,7 +226,10 @@ describe('destructive tools: preview first', () => {
   });
 
   it('rejects a previewId issued for a different operation', async () => {
-    const { client: apiClient, calls } = stubClient([{ body: { success: true, data: recipe } }]);
+    const { client: apiClient, calls } = stubClient([
+      { body: { success: true, data: recipe } },
+      { body: { success: true, data: [] } },
+    ]);
     const client = await connectClient(apiClient);
 
     const first = await expectConfirmationRequired(client, 'delete_recipe', {
@@ -199,7 +242,7 @@ describe('destructive tools: preview first', () => {
 
     expect(payload.error.details.reason).toBe('preview_mismatch');
     // The mismatch is caught before any plan read or write.
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
   });
 
   it('rejects an unknown previewId', async () => {
@@ -213,6 +256,54 @@ describe('destructive tools: preview first', () => {
 
     expect(payload.error.details.reason).toBe('stale_preview');
     expect(calls).toHaveLength(0);
+  });
+
+  it('rejects a previewId issued for a different entity of the same tool', async () => {
+    const { client: apiClient, calls } = stubClient([
+      { body: { success: true, data: recipe } },
+      { body: { success: true, data: [] } },
+      { body: { success: true, data: otherRecipe } },
+      { body: { success: true, data: [] } },
+    ]);
+    const client = await connectClient(apiClient);
+
+    // Preview for recipe A.
+    await expectConfirmationRequired(client, 'delete_recipe', { recipeId: RECIPE_ID });
+    // Preview for recipe B — the human has seen only B here.
+    const second = await expectConfirmationRequired(client, 'delete_recipe', {
+      recipeId: OTHER_RECIPE_ID,
+    });
+
+    // Redeeming B's previewId against recipe A must be refused: the human
+    // confirmed recipe B, not recipe A, and nothing may be deleted.
+    const payload = await expectConfirmationRequired(client, 'delete_recipe', {
+      recipeId: RECIPE_ID,
+      previewId: second.error.details.previewId,
+    });
+    expect(payload.error.details.reason).toBe('target_mismatch');
+    // Two read-only previews (each = recipe + plans read), no mutation at all.
+    expect(calls.map((call) => call.method)).toEqual(['GET', 'GET', 'GET', 'GET']);
+  });
+
+  it('rejects a previewId redeemed against another plan of the same tool', async () => {
+    const otherPlan = { ...plan, id: PLAN_ID.replace(/^./, 'd') };
+    const { client: apiClient, calls } = stubClient([
+      { body: { success: true, data: plan } },
+      { body: { success: true, data: otherPlan } },
+    ]);
+    const client = await connectClient(apiClient);
+
+    const first = await expectConfirmationRequired(client, 'delete_meal_plan', {
+      planId: PLAN_ID,
+    });
+    const payload = await expectConfirmationRequired(client, 'delete_meal_plan', {
+      planId: otherPlan.id,
+      previewId: first.error.details.previewId,
+    });
+
+    expect(payload.error.details.reason).toBe('target_mismatch');
+    // One read-only preview; the refused call reads nothing and mutates nothing.
+    expect(calls.map((call) => call.method)).toEqual(['GET']);
   });
 
   it('previews not_found when the item is already gone', async () => {
@@ -236,6 +327,7 @@ describe('destructive tools: after explicit confirmation', () => {
     const deleted = { ...recipe, deletedAt: '2026-11-30T09:00:00.000Z' };
     const { client: apiClient, calls } = stubClient([
       { body: { success: true, data: recipe } },
+      { body: { success: true, data: [] } },
       { body: { success: true, data: deleted } },
     ]);
     const client = await connectClient(apiClient);
@@ -264,7 +356,8 @@ describe('destructive tools: after explicit confirmation', () => {
       previewId: first.error.details.previewId,
     });
     expect(replay.error.details.reason).toBe('stale_preview');
-    expect(calls).toHaveLength(2);
+    // Two preview reads + one DELETE; the replay touched nothing.
+    expect(calls).toHaveLength(3);
   });
 
   it('delete_meal_plan forwards the retry key and keeps the body empty', async () => {

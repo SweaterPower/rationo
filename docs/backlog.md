@@ -35,7 +35,7 @@
 | R-3.3 | done | flash | R-3.1 | packages/mcp | Read-tools: list/get recipes, list/get plans, shopping list — работают против живого API |
 | R-3.4 | done | flash | R-3.3 | packages/mcp | Write-tools: create/update recipe, create plan, place/move/remove item |
 | R-3.5 | done | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
-| R-3.6 | todo | mimo | R-3.4 | packages/mcp | Деструктивные tools (delete, regenerate) требуют явного подтверждения; есть preview |
+| R-3.6 | review | mimo | R-3.4 | packages/mcp | Деструктивные tools (delete, regenerate) требуют явного подтверждения; есть preview |
 | R-3.2 | done | mimo | R-3.1 | packages/mcp, apps/api/src/middleware | Bearer-аутентификация агента: токен хранится вне LLM-контекста, подставляется per-call |
 | R-3.7 | todo | flash | R-3.3, R-3.4, R-3.5, R-3.6 | packages/mcp | Тесты каталога tools против живого API зелёные |
 | R-4.1 | todo | solar | R-3.7 | agent-skills/rationo | SKILL.md соответствует реальным именам tools |
@@ -55,6 +55,9 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-30 13:00 UTC · R-3.6 · todo → doing · Смена взяла задачу второй попыткой после возврата ревью: привязка `previewId` к отпечатку аргументов и честный warning `delete_recipe`.
+- 2026-11-30 13:35 UTC · R-3.6 · doing → review · Вторая попытка закрыла обе претензии ревью: `previewId` теперь привязан к отпечатку аргументов (tool + id сущности/плана) — preview одного объекта больше не разрешает удалить другой (`target_mismatch`), покрыто тестами «preview A → вызов с B отклоняется» для рецептов и планов. Preview `delete_recipe` честен: если рецепт стоит в живом плане, он предупреждает «NOT deletable» с именами планов вместо обещания сохранить приёмы пищи (API отвечает 409, пока рецепт размещён). Живой stdio-прогон 11/11: подмена отклонена и ничего не удалено, подтверждённый конфликтный delete даёт ровно 409 из предупреждения, после расстановки рецепт удаляется. Гейты lint/format/typecheck/test/build зелёные (mcp 70 тестов, api 133).
 
 - 2026-11-30 13:05 UTC · R-B1 · review → done · Ревью 63fed89: контракты не нарушены — 409 на занятую ячейку не выдаёт себя за версионный конфликт и не течёт драйвером, чужой `23505` остаётся 500-багом (contract §4/§6 не подменяются, architecture §51 «one live meal per cell» соблюдён). Тесты на новое поведение есть и покрывают именно непротестированную половину: 5 unit на ветки маппинга (голый 23505, ошибка внутри `cause`, 23505 без имени constraint, чужой constraint, не-23505/null), integration-гонка двух `addItem` в одну ячейку (ровно один успех и один 409), schema-тест на partial unique index по (meal_plan_id, date, meal_slot) с `WHERE deleted_at IS NULL`. Прогнал всё сам: 228 тестов зелёные с живым Postgres (включая 7 integration по ячейкам), lint/format/typecheck/build чистые; живой curl — дубль-add → 409, перенос на занятую → 409, на свободную → 200. Scope не превышен (`packages/database`, `apps/api/src/planner` + тесты рядом).
 

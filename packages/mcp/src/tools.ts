@@ -331,8 +331,9 @@ const previewIdArg = z
   .optional()
   .describe(
     'Single-use id from the preview this tool returned. Pass it ONLY after the human ' +
-      'explicitly confirmed ("yes" / "подтверждаю"). Omit it to get a preview instead of ' +
-      'executing. Previews expire after 10 minutes.',
+      'explicitly confirmed ("yes" / "подтверждаю"), and only with the exact same arguments ' +
+      'the preview was built for — the id is bound to them and is rejected for any other ' +
+      'entity. Omit it to get a preview instead of executing. Previews expire after 10 minutes.',
   );
 
 interface RecipeRecord {
@@ -344,6 +345,7 @@ interface PlanItemRecord {
   id: string;
   date: string;
   mealSlot: string;
+  recipeId?: string | null;
 }
 
 interface PlanRecord {
@@ -351,6 +353,7 @@ interface PlanRecord {
   title?: string | null;
   startDate?: string;
   endDate?: string;
+  itemCount?: number;
   items?: PlanItemRecord[];
 }
 
@@ -397,17 +400,20 @@ function truncateNote(truncated: boolean, total: number): string {
  * Without a `previewId` nothing is mutated: the preview is built from read-only
  * calls and returned inside a typed `confirmation_required` error together with
  * the id the agent must pass back after the human confirmed. `gate.consume`
- * rejects missing, stale, reused or mismatched ids before any mutation runs.
+ * rejects missing, stale, reused or mismatched ids before any mutation runs;
+ * the id is bound to the fingerprint of the arguments the preview showed
+ * (`target`), so confirming one entity can never execute against another.
  */
 async function ensureConfirmed(
   gate: ConfirmationGate,
   operation: string,
   previewId: string | undefined,
+  target: string,
   buildPreview: () => Promise<PreviewPayload>,
 ): Promise<void> {
   if (previewId === undefined) {
     const preview = await buildPreview();
-    const issuedId = gate.issue(preview);
+    const issuedId = gate.issue(preview, target);
     throw new RationoApiError(
       'confirmation_required',
       `${operation} was not executed — destructive tools require explicit human confirmation. ` +
@@ -423,19 +429,65 @@ async function ensureConfirmed(
       },
     );
   }
-  gate.consume(previewId, operation);
+  gate.consume(previewId, operation, target);
+}
+
+/**
+ * Argument fingerprint a preview id is bound to: the tool name plus the ids of
+ * the entities the preview showed. Redeeeming a confirmation for anything else
+ * is refused (`target_mismatch`).
+ */
+function targetOf(operation: string, ...entityIds: string[]): string {
+  return [operation, ...entityIds].join(' ');
+}
+
+/** Live meal plans that still use the recipe and therefore block its delete. */
+async function findBlockingPlans(client: ReadClient, recipeId: string): Promise<string[]> {
+  const plans = await client.get<PlanRecord[]>(PLANS_PATH);
+  const blockers: string[] = [];
+  for (const plan of Array.isArray(plans) ? plans : []) {
+    // Only plans with meals can reference a recipe; skip the detail call otherwise.
+    const items =
+      plan.items ??
+      ((plan.itemCount ?? 0) > 0
+        ? ((await client.get<PlanRecord>(`${PLANS_PATH}/${encodeURIComponent(plan.id)}`)).items ??
+          [])
+        : []);
+    if (items.some((item) => item.recipeId === recipeId)) {
+      blockers.push(planLabel(plan));
+      if (blockers.length >= PREVIEW_ITEM_CAP) break;
+    }
+  }
+  return blockers;
 }
 
 async function deleteRecipePreview(client: ReadClient, recipeId: string): Promise<PreviewPayload> {
   const recipe = await client.get<RecipeRecord>(`${RECIPES_PATH}/${encodeURIComponent(recipeId)}`);
+  const blockers = await findBlockingPlans(client, recipeId);
+  if (blockers.length > 0) {
+    // Contract §5: a faithful summary must not promise a delete the API will
+    // refuse — PlannerService.deleteRecipe answers 409 while the recipe is
+    // still placed in a live plan.
+    return {
+      operation: 'delete_recipe',
+      affected_count: 1,
+      items: [{ id: recipe.id ?? recipeId, title: recipe.title ?? 'Untitled recipe' }],
+      warning:
+        `NOT deletable yet: this recipe is still used in live meal plan(s) ${blockers
+          .map((label) => `"${label}"`)
+          .join(', ')}. The API refuses to delete it while it is placed (409) — remove it ` +
+        'from those plans first, then run the delete again. Nothing will be deleted if you ' +
+        'confirm now.',
+    };
+  }
   return {
     operation: 'delete_recipe',
     affected_count: 1,
     items: [{ id: recipe.id ?? recipeId, title: recipe.title ?? 'Untitled recipe' }],
     warning:
-      'Soft delete: the recipe disappears from listings. Meal plans that use it keep their ' +
-      'placements but lose the source recipe. The API has no restore endpoint for recipes ' +
-      'yet (contract §7) — only an operator can bring it back.',
+      'Soft delete: the recipe disappears from listings and no live meal plan uses it, so ' +
+      'nothing else changes. The API has no restore endpoint for recipes yet (contract §7) ' +
+      '— only an operator can bring it back.',
   };
 }
 
@@ -507,8 +559,9 @@ async function regeneratePreview(client: ReadClient, planId: string): Promise<Pr
  * Every tool here is gated: without `previewId` the call is read-only and
  * returns a preview (contract §5) instead of executing; with a fresh,
  * single-use `previewId` it performs exactly one soft-deleting or replacing
- * REST mutation. The preview id is bound to the tool name and expires, so a
- * stale confirmation cannot be replayed against a later state.
+ * REST mutation. The preview id is bound to the tool name and to the argument
+ * fingerprint of the previewed call and expires, so a stale confirmation cannot
+ * be replayed against a later state — or against another entity.
  *
  * Preview building reads through the same API as the read tools — no caching,
  * no shadow state beyond the one-shot preview ids in `ConfirmationGate`.
@@ -537,8 +590,12 @@ export function registerDestructiveTools(
     },
     ({ recipeId, previewId, idempotencyKey: key }) =>
       runTool(async () => {
-        await ensureConfirmed(gate, 'delete_recipe', previewId, () =>
-          deleteRecipePreview(client, recipeId),
+        await ensureConfirmed(
+          gate,
+          'delete_recipe',
+          previewId,
+          targetOf('delete_recipe', recipeId),
+          () => deleteRecipePreview(client, recipeId),
         );
         return client.delete(`${RECIPES_PATH}/${encodeURIComponent(recipeId)}`, {
           idempotencyKey: key,
@@ -565,8 +622,12 @@ export function registerDestructiveTools(
     },
     ({ planId, previewId, idempotencyKey: key }) =>
       runTool(async () => {
-        await ensureConfirmed(gate, 'delete_meal_plan', previewId, () =>
-          deleteMealPlanPreview(client, planId),
+        await ensureConfirmed(
+          gate,
+          'delete_meal_plan',
+          previewId,
+          targetOf('delete_meal_plan', planId),
+          () => deleteMealPlanPreview(client, planId),
         );
         return client.delete(`${PLANS_PATH}/${encodeURIComponent(planId)}`, {
           idempotencyKey: key,
@@ -594,8 +655,12 @@ export function registerDestructiveTools(
     },
     ({ planId, itemId, previewId, idempotencyKey: key }) =>
       runTool(async () => {
-        await ensureConfirmed(gate, 'remove_meal_plan_item', previewId, () =>
-          removeItemPreview(client, planId, itemId),
+        await ensureConfirmed(
+          gate,
+          'remove_meal_plan_item',
+          previewId,
+          targetOf('remove_meal_plan_item', planId, itemId),
+          () => removeItemPreview(client, planId, itemId),
         );
         return client.delete(
           `${PLANS_PATH}/${encodeURIComponent(planId)}/items/${encodeURIComponent(itemId)}`,
@@ -624,8 +689,12 @@ export function registerDestructiveTools(
     },
     ({ planId, previewId, idempotencyKey: key }) =>
       runTool(async () => {
-        await ensureConfirmed(gate, 'regenerate_shopping_list', previewId, () =>
-          regeneratePreview(client, planId),
+        await ensureConfirmed(
+          gate,
+          'regenerate_shopping_list',
+          previewId,
+          targetOf('regenerate_shopping_list', planId),
+          () => regeneratePreview(client, planId),
         );
         return client.post(
           `${PLANS_PATH}/${encodeURIComponent(planId)}/shopping-list/regenerate`,

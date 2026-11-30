@@ -13,8 +13,12 @@ import { RationoApiError } from './api-client.js';
  *
  * Previews are single-use and expire after {@link PREVIEW_TTL_MS}: a preview id
  * cannot be replayed once consumed or stale (contract §5: "a stale preview
- * cannot be replayed"). The store is in-memory on purpose — the stdio server is
- * one process, and a restart simply forces a fresh preview.
+ * cannot be replayed"). Every id is also bound to an argument fingerprint
+ * (tool name + the ids of the entities the preview showed), so confirming
+ * "delete Овсянка" can never authorize deleting a different recipe — the
+ * human approves exactly what they were shown. The store is in-memory on
+ * purpose — the stdio server is one process, and a restart simply forces a
+ * fresh preview.
  */
 
 /** How long an issued preview stays valid. */
@@ -45,6 +49,8 @@ export interface PreviewPayload {
 
 interface PendingPreview {
   operation: string;
+  /** Fingerprint of the arguments the preview was built for (tool + entity ids). */
+  target: string;
   issuedAt: number;
 }
 
@@ -67,22 +73,25 @@ export class ConfirmationGate {
 
   /**
    * Records a preview and returns its single-use id. The id is what the agent
-   * passes back after the human said `yes` / `подтверждаю`.
+   * passes back after the human said `yes` / `подтверждаю`. `target` binds the
+   * id to the exact arguments the preview described, so it cannot be redeemed
+   * against another entity.
    */
-  issue(preview: PreviewPayload): string {
+  issue(preview: PreviewPayload, target: string): string {
     this.sweep();
     const previewId = randomUUID();
-    this.pending.set(previewId, { operation: preview.operation, issuedAt: this.now() });
+    this.pending.set(previewId, { operation: preview.operation, target, issuedAt: this.now() });
     return previewId;
   }
 
   /**
-   * Validates and consumes a preview id for `operation`. Throws a typed
-   * `confirmation_required` error when the id is missing, unknown, expired,
-   * already used, or issued for a different operation — in every one of those
-   * cases nothing is executed and a fresh preview is required.
+   * Validates and consumes a preview id for `operation` + `target`. Throws a
+   * typed `confirmation_required` error when the id is missing, unknown,
+   * expired, already used, or issued for a different operation or a different
+   * target — in every one of those cases nothing is executed and a fresh
+   * preview is required.
    */
-  consume(previewId: string | undefined, operation: string): void {
+  consume(previewId: string | undefined, operation: string, target: string): void {
     this.sweep();
 
     if (previewId === undefined) {
@@ -108,6 +117,14 @@ export class ConfirmationGate {
         'preview_mismatch',
         `Destructive operation was not executed: previewId was issued for "${entry.operation}", ` +
           `not for "${operation}". Get a fresh preview and confirm again.`,
+      );
+    }
+    if (entry.target !== target) {
+      throw this.refusal(
+        'target_mismatch',
+        'Destructive operation was not executed: this previewId was issued for other ' +
+          'arguments (a different entity or plan). The human confirmed only what the ' +
+          'preview showed. Get a fresh preview for these arguments and confirm again.',
       );
     }
 
