@@ -43,7 +43,7 @@
 | R-4.3 | todo | solar | R-4.1 | agent-skills | Инструкции установки для OpenClaw, Claude Desktop, Cursor |
 | R-B1 | done | flash | — | packages/database, apps/api/src/planner | UNIQUE(meal_plan_id, date, meal_slot) + 23505 → 409 в addItem/updateItem; тест на занятую ячейку |
 | R-B3 | review | flash | — | apps/api/src/planner | Соль/специи в shopping-list показываются в tsp/tbsp, а не в ml; тест на конвертацию |
-| R-B6 | todo | solar | — | docs/llm-agent-contract.md | Контракт и реальные префиксы роутов согласованы (проверить, что уже поправлено) |
+| R-B6 | review | solar | — | docs/llm-agent-contract.md | Контракт и реальные префиксы роутов согласованы (проверить, что уже поправлено) |
 | R-I1 | done | flash | — | docker/Dockerfile, package.json | COPY манифеста mcp добавлен поимённо (glob нельзя: Docker склеивает бейзнеймы), дубль SDK из корня убран. Хозяин разрешил 29.11 20:52 UTC |
 
 ## Журнал
@@ -55,6 +55,9 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-30 15:05 UTC · R-B6 · todo → doing → review · Префиксы роутов были поправлены раньше (0abc624: `/v1/` → `/api/`), но §5 всё ещё обещал несуществующие `*-preview` эндпоинты (`/recipes:delete-preview`, `/meal-plans:delete-preview`, `/llm-config:reset-preview`) и §7 — restore для всех сущностей. Таблица §5 переписана на реальные `DELETE /api/planner/...` + `POST /api/planner/plans/{id}/shopping-list/regenerate` и явно сказано, где живёт preview: MCP-слой (`confirmation_required` + одноразовый `previewId`, привязанный к аргументам). §7 ограничивает restore планами, §13 перечисляет живые маунты. Живая проба: документированные пути на реальном плане → 200 (regenerate, restore, delete), старые `:preview` пути → 404. Гейты lint/format/typecheck/test зелёные (133 api, mcp 70); сборка не нужна — только доки. Коммит f4b6203.
+- 2026-11-30 15:05 UTC · R-B6 · заметка · Не блокирует: (1) `docs/mcp-strategy.md` §4 всё ещё содержит `/v1/meal-plans/{id}/shopping-list:regenerate` — тот же дрейф, но вне scope R-B6; (2) §1 контракта требует `{before, after}` в ответе мутации, API его не отдаёт (уже в заметке R-3.4); (3) bulk-эндпоинты и `llm_config` из §5/§10 не реализованы — контракт теперь это честно маркирует.
 
 - 2026-11-30 13:00 UTC · R-3.6 · todo → doing · Смена взяла задачу второй попыткой после возврата ревью: привязка `previewId` к отпечатку аргументов и честный warning `delete_recipe`.
 - 2026-11-30 13:35 UTC · R-3.6 · doing → review · Вторая попытка закрыла обе претензии ревью: `previewId` теперь привязан к отпечатку аргументов (tool + id сущности/плана) — preview одного объекта больше не разрешает удалить другой (`target_mismatch`), покрыто тестами «preview A → вызов с B отклоняется» для рецептов и планов. Preview `delete_recipe` честен: если рецепт стоит в живом плане, он предупреждает «NOT deletable» с именами планов вместо обещания сохранить приёмы пищи (API отвечает 409, пока рецепт размещён). Живой stdio-прогон 11/11: подмена отклонена и ничего не удалено, подтверждённый конфликтный delete даёт ровно 409 из предупреждения, после расстановки рецепт удаляется. Гейты lint/format/typecheck/test/build зелёные (mcp 70 тестов, api 133).
