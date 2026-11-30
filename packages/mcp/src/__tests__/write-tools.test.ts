@@ -95,6 +95,20 @@ describe('write tool catalog', () => {
     ]);
   });
 
+  it('documents the retry key on every mutating tool', async () => {
+    const { client: apiClient } = stubClient();
+    const client = await connectClient(apiClient);
+
+    const { tools } = await client.listTools();
+    const writes = tools.filter((tool) => tool.annotations?.readOnlyHint === false);
+
+    expect(writes).toHaveLength(6);
+    for (const tool of writes) {
+      const schema = tool.inputSchema as { properties?: Record<string, unknown> };
+      expect(Object.keys(schema.properties ?? {}), tool.name).toContain('idempotencyKey');
+    }
+  });
+
   it('marks only the item removal as destructive', async () => {
     const { client: apiClient } = stubClient();
     const client = await connectClient(apiClient);
@@ -267,6 +281,89 @@ describe('write tools', () => {
   });
 });
 
+describe('idempotency and version pass-through', () => {
+  it('forwards Idempotency-Key as a header on create', async () => {
+    const key = '8a1c6f2e-0f3b-4c1e-9a55-9d1c7d1e2b3a';
+    const created = { id: RECIPE_ID, title: 'Oatmeal', version: 1 };
+    const { client: apiClient, calls } = stubClient([
+      { status: 201, body: { success: true, data: created } },
+    ]);
+    const client = await connectClient(apiClient);
+
+    const result = await client.callTool({
+      name: 'create_recipe',
+      arguments: { title: 'Oatmeal', idempotencyKey: key },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(calls[0]?.headers['Idempotency-Key']).toBe(key);
+    // The key is transport metadata, not part of the entity.
+    expect(calls[0]?.body).toEqual({ title: 'Oatmeal' });
+  });
+
+  it('forwards both version and Idempotency-Key on update', async () => {
+    const key = '3c9f0b44-5d21-4a77-8f6e-0b2a1c7d9e10';
+    const updated = { id: RECIPE_ID, title: 'Oatmeal v3', version: 5 };
+    const { client: apiClient, calls } = stubClient([{ body: { success: true, data: updated } }]);
+    const client = await connectClient(apiClient);
+
+    const result = await client.callTool({
+      name: 'update_recipe',
+      arguments: { recipeId: RECIPE_ID, version: 4, title: 'Oatmeal v3', idempotencyKey: key },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(calls[0]?.headers['If-Match']).toBe('4');
+    expect(calls[0]?.headers['Idempotency-Key']).toBe(key);
+    expect(calls[0]?.body).toEqual({ title: 'Oatmeal v3' });
+  });
+
+  it('forwards Idempotency-Key on an item removal', async () => {
+    const key = 'd1b2c3e4-1111-4222-8333-444455556666';
+    const { client: apiClient, calls } = stubClient([{ status: 200 }]);
+    const client = await connectClient(apiClient);
+
+    const result = await client.callTool({
+      name: 'remove_meal_plan_item',
+      arguments: { planId: PLAN_ID, itemId: ITEM_ID, idempotencyKey: key },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(calls[0]).toMatchObject({ method: 'DELETE' });
+    expect(calls[0]?.headers['Idempotency-Key']).toBe(key);
+    expect(calls[0]?.body).toBeUndefined();
+  });
+
+  it('omits the header entirely when no key is supplied', async () => {
+    const { client: apiClient, calls } = stubClient([
+      { status: 201, body: { success: true, data: { id: PLAN_ID } } },
+    ]);
+    const client = await connectClient(apiClient);
+
+    await client.callTool({
+      name: 'create_meal_plan',
+      arguments: { startDate: '2026-12-01', endDate: '2026-12-02' },
+    });
+
+    expect(calls[0]?.headers['Idempotency-Key']).toBeUndefined();
+  });
+
+  it('rejects a malformed retry key before calling the API', async () => {
+    const { client: apiClient, calls } = stubClient([
+      { status: 201, body: { success: true, data: {} } },
+    ]);
+    const client = await connectClient(apiClient);
+
+    const result = await client.callTool({
+      name: 'create_meal_plan',
+      arguments: { startDate: '2026-12-01', endDate: '2026-12-02', idempotencyKey: 'not-a-uuid' },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe('write error mapping', () => {
   it('surfaces a taken cell as a typed conflict', async () => {
     const { client: apiClient } = stubClient([
@@ -324,6 +421,72 @@ describe('write error mapping', () => {
         status: 409,
         details: { current: { version: 7 }, your_version: 5 },
       },
+    });
+  });
+
+  it('surfaces Zod field issues from the API as invalid_params', async () => {
+    // The planner routes answer a failed parse with `error: {issues: [...]}`.
+    const { client: apiClient } = stubClient([
+      {
+        status: 400,
+        body: {
+          success: false,
+          error: {
+            name: 'ZodError',
+            issues: [
+              {
+                code: 'invalid_type',
+                path: ['servings'],
+                message: 'Expected number, received string',
+              },
+            ],
+          },
+        },
+      },
+    ]);
+    const client = await connectClient(apiClient);
+
+    const result = await client.callTool({
+      name: 'create_recipe',
+      arguments: { title: 'Oatmeal' },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toMatchObject({
+      ok: false,
+      error: {
+        code: 'invalid_params',
+        status: 400,
+        details: { fields: [{ path: 'servings', message: 'Expected number, received string' }] },
+      },
+    });
+  });
+
+  it('maps an in-flight Idempotency-Key rejection to a conflict', async () => {
+    const { client: apiClient } = stubClient([
+      {
+        status: 409,
+        body: {
+          success: false,
+          error: 'A request with this Idempotency-Key is already in progress.',
+        },
+      },
+    ]);
+    const client = await connectClient(apiClient);
+
+    const result = await client.callTool({
+      name: 'create_meal_plan',
+      arguments: {
+        startDate: '2026-12-01',
+        endDate: '2026-12-02',
+        idempotencyKey: 'c0ffee00-1111-4222-8333-444455556666',
+      },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toMatchObject({
+      ok: false,
+      error: { code: 'conflict', status: 409 },
     });
   });
 

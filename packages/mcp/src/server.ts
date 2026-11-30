@@ -3,6 +3,7 @@ import { RationoApiClient, RationoApiError } from './api-client.js';
 import { loadConfig } from './config.js';
 import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from './server-info.js';
 import { registerReadTools, registerWriteTools, type WriteClient } from './tools.js';
+import type { MutationOptions } from './tools.js';
 
 export interface CreateServerOptions {
   /** Overrides for tests; production code never passes these. */
@@ -46,16 +47,21 @@ class DeferredClient implements WriteClient {
     return (await this.resolve()).get<T>(path);
   }
 
-  async post<T>(path: string, body?: unknown): Promise<T> {
-    return (await this.resolve()).post<T>(path, body);
+  async post<T>(path: string, body?: unknown, options?: MutationOptions): Promise<T> {
+    return (await this.resolve()).post<T>(path, body, options);
   }
 
-  async patch<T>(path: string, body?: unknown, version?: number): Promise<T> {
-    return (await this.resolve()).patch<T>(path, body, version);
+  async patch<T>(
+    path: string,
+    body?: unknown,
+    version?: number,
+    options?: MutationOptions,
+  ): Promise<T> {
+    return (await this.resolve()).patch<T>(path, body, version, options);
   }
 
-  async delete<T>(path: string): Promise<T> {
-    return (await this.resolve()).delete<T>(path);
+  async delete<T>(path: string, options?: MutationOptions): Promise<T> {
+    return (await this.resolve()).delete<T>(path, options);
   }
 }
 

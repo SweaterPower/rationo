@@ -64,22 +64,61 @@ function codeForStatus(status: number): RationoErrorCode {
 }
 
 interface ErrorEnvelope {
-  error?: string;
+  error?: unknown;
   message?: string;
   current?: unknown;
   your_version?: unknown;
   existing?: unknown;
   retry_after_seconds?: unknown;
+  issues?: unknown;
+}
+
+/** One field-level validation problem, flattened for the agent. */
+export interface FieldIssue {
+  /** Dotted path of the offending field, empty for form-level errors. */
+  path: string;
+  message: string;
+}
+
+/**
+ * Pull `{issues: [...]}` out of an API error body. The planner routes answer a
+ * failed Zod parse with `{success:false, error:{issues:[…], name:'ZodError'}}`,
+ * while other routes use `{error: string}` — accept both shapes.
+ */
+function extractIssues(body: unknown): FieldIssue[] | undefined {
+  const envelope = (body ?? {}) as ErrorEnvelope & { error?: { issues?: unknown } };
+  const raw = Array.isArray(envelope.issues)
+    ? envelope.issues
+    : Array.isArray(envelope.error?.issues)
+      ? envelope.error.issues
+      : undefined;
+  if (!raw || raw.length === 0) return undefined;
+
+  const fields: FieldIssue[] = [];
+  for (const issue of raw) {
+    const item = (issue ?? {}) as { path?: unknown; message?: unknown };
+    const path = Array.isArray(item.path) ? item.path.join('.') : '';
+    const message =
+      typeof item.message === 'string' && item.message ? item.message : 'Invalid value';
+    fields.push({ path, message });
+  }
+  return fields.length > 0 ? fields : undefined;
+}
+
+/** The API's own error tag, when it is a plain string rather than an object. */
+function errorTag(envelope: ErrorEnvelope): string {
+  return typeof envelope.error === 'string' ? envelope.error : '';
 }
 
 /** Turn a non-2xx body into a typed error without leaking internals. */
 function toApiError(status: number, body: unknown, retryAfter?: string | null): RationoApiError {
   const envelope = (body ?? {}) as ErrorEnvelope;
+  const tag = errorTag(envelope);
+  const fields = extractIssues(body);
   let code = codeForStatus(status);
 
   if (status === 409) {
-    const kind = typeof envelope.error === 'string' ? envelope.error : '';
-    code = kind === 'duplicate' || kind === 'already_exists' ? 'already_exists' : 'conflict';
+    code = tag === 'duplicate' || tag === 'already_exists' ? 'already_exists' : 'conflict';
   }
   if (status >= 500) code = 'internal_error';
 
@@ -87,6 +126,7 @@ function toApiError(status: number, body: unknown, retryAfter?: string | null): 
   if (envelope.current !== undefined) detailParts.current = envelope.current;
   if (envelope.your_version !== undefined) detailParts.your_version = envelope.your_version;
   if (envelope.existing !== undefined) detailParts.existing = envelope.existing;
+  if (fields !== undefined) detailParts.fields = fields;
   const retryAfterSeconds =
     envelope.retry_after_seconds ?? (retryAfter ? Number(retryAfter) : undefined);
   if (retryAfterSeconds !== undefined && !Number.isNaN(Number(retryAfterSeconds))) {
@@ -98,13 +138,18 @@ function toApiError(status: number, body: unknown, retryAfter?: string | null): 
   if (status >= 500) {
     message = 'Rationo backend error. Try again in a moment.';
   } else if (status === 401) {
+    // Contract §12: a 401 is not retryable — the caller must re-authenticate.
     message =
-      'Rationo auth expired or missing: re-authenticate (set RATIONO_AGENT_TOKEN) and retry once.';
+      'Rationo auth is missing or invalid: re-authenticate (set RATIONO_AGENT_TOKEN). Do not retry.';
+  } else if (code === 'invalid_params' && fields !== undefined) {
+    const described = fields
+      .map((field) => (field.path ? `${field.path}: ${field.message}` : field.message))
+      .join('; ');
+    message = `Rationo rejected the arguments — ${described}`;
   } else {
     message =
-      [envelope.message, envelope.error]
-        .filter((part) => typeof part === 'string' && part)
-        .join(' — ') || `Rationo API responded with HTTP ${status}.`;
+      [envelope.message, tag].filter((part) => typeof part === 'string' && part).join(' — ') ||
+      `Rationo API responded with HTTP ${status}.`;
   }
 
   return new RationoApiError(
@@ -126,6 +171,12 @@ export interface RequestOptions {
   body?: unknown;
   /** Optimistic-concurrency token; sent as `If-Match: <n>` (contract §4). */
   version?: number;
+  /**
+   * Retry key from the agent; sent as `Idempotency-Key: <uuid>` (contract §6).
+   * The API replays the stored response for a repeated key instead of running
+   * the mutation twice.
+   */
+  idempotencyKey?: string;
 }
 
 interface ApiEnvelope<T> {
@@ -154,16 +205,24 @@ export class RationoApiClient {
     return this.request<T>('GET', path);
   }
 
-  async post<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('POST', path, { body });
+  async post<T>(path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+    const { idempotencyKey } = options;
+    return this.request<T>('POST', path, { body, idempotencyKey });
   }
 
-  async patch<T>(path: string, body?: unknown, version?: number): Promise<T> {
-    return this.request<T>('PATCH', path, { body, version });
+  async patch<T>(
+    path: string,
+    body?: unknown,
+    version?: number,
+    options: RequestOptions = {},
+  ): Promise<T> {
+    const { idempotencyKey } = options;
+    return this.request<T>('PATCH', path, { body, version, idempotencyKey });
   }
 
-  async delete<T>(path: string): Promise<T> {
-    return this.request<T>('DELETE', path);
+  async delete<T>(path: string, options: RequestOptions = {}): Promise<T> {
+    const { idempotencyKey } = options;
+    return this.request<T>('DELETE', path, { idempotencyKey });
   }
 
   private async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
@@ -173,6 +232,7 @@ export class RationoApiClient {
     // Dev-mode identity is only sent when no bearer is configured.
     if (!this.config.agentToken && this.config.userId) headers['X-User-Id'] = this.config.userId;
     if (options.version !== undefined) headers['If-Match'] = String(options.version);
+    if (options.idempotencyKey !== undefined) headers['Idempotency-Key'] = options.idempotencyKey;
 
     const init: RequestInit = { method, headers };
     if (options.body !== undefined) {

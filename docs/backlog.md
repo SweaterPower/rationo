@@ -34,7 +34,7 @@
 | R-3.1 | done | flash | — | packages/mcp, package.json, tsconfig.json, turbo.json | Пакет `@rationo/mcp` собирается, MCP-сервер отвечает на `initialize` по stdio |
 | R-3.3 | done | flash | R-3.1 | packages/mcp | Read-tools: list/get recipes, list/get plans, shopping list — работают против живого API |
 | R-3.4 | done | flash | R-3.3 | packages/mcp | Write-tools: create/update recipe, create plan, place/move/remove item |
-| R-3.5 | todo | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
+| R-3.5 | review | flash | R-3.4 | packages/mcp | Idempotency-Key и version проходят насквозь; 409 приходит как типизированная ошибка tool |
 | R-3.6 | todo | mimo | R-3.4 | packages/mcp | Деструктивные tools (delete, regenerate) требуют явного подтверждения; есть preview |
 | R-3.2 | done | mimo | R-3.1 | packages/mcp, apps/api/src/middleware | Bearer-аутентификация агента: токен хранится вне LLM-контекста, подставляется per-call |
 | R-3.7 | todo | flash | R-3.3, R-3.4, R-3.5, R-3.6 | packages/mcp | Тесты каталога tools против живого API зелёные |
@@ -55,6 +55,10 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-11-30 05:16 UTC · R-3.5 · todo → doing · Смена взяла сквозной проброс `Idempotency-Key` и `version` во всех write-tools плюс типизацию 409/400: ключ и версия уходят заголовками, тело остаётся чистым.
+- 2026-11-30 05:16 UTC · R-3.5 · doing → review · Все шесть write-tools получили необязательный `idempotencyKey` (uuid, → `Idempotency-Key`, в тело не попадает); `version` уже шёл в `If-Match`. 409 отдаётся как `conflict` с `current`/`your_version`, 400 — как `invalid_params` с `details.fields` из `error.issues`. Живой stdio-прогон: повтор с тем же ключом вернул тот же рецепт/пункт без второго создания, повтор update не поднял версию дважды, устаревшая версия → 409 `conflict`, raw 400 → field-level. Гейты lint/format/typecheck/test/build зелёные (47 тестов пакета).
+- 2026-11-30 05:16 UTC · R-3.5 · заметка · Не блокирует: `idempotentHint` у `update_recipe`/`remove_meal_plan_item`/`update_meal_plan_item` описывает только повтор без ключа; при повторе с ключом ответ реплеится, но агент не видит заголовок `Idempotent-Replay` — в R-4.2 плейбук должен говорить «повторяй с тем же ключом», а не «повтор безопасен всегда».
 
 - 2026-11-29 20:12 UTC · R-3.1 · doing → review · Пакет `@rationo/mcp` создан: `createServer()` + stdio entrypoint, пакет собирается в `dist`, handshake `initialize` проверен живым MCP-клиентом по stdio (serverInfo `rationo-mcp@0.1.0`).
 - 2026-11-29 20:12 UTC · R-3.1 · заметка · `@modelcontextprotocol/sdk` добавлен и в корневой `package.json`: `docker/Dockerfile` копирует манифесты воркспейсов поимённо, иначе новый пакет не получает зависимости в контейнере. Стоит отдельной задачей перенести Dockerfile на `COPY packages/*/package.json`.

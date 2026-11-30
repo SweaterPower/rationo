@@ -74,7 +74,9 @@ describe('RationoApiClient bearer handling', () => {
     const serialized = JSON.stringify(toolError);
     expect(serialized).not.toContain(TOKEN);
     expect(toolError.error.code).toBe('unauthorized');
-    expect(toolError.error.message).toMatch(/auth expired or missing/i);
+    expect(toolError.error.message).toMatch(/missing or invalid/i);
+    // Contract §12: a 401 is terminal — the message must not invite a retry.
+    expect(toolError.error.message).not.toMatch(/retry once/i);
   });
 
   it('never leaks the token through a 5xx tool error', async () => {

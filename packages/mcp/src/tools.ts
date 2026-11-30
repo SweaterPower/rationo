@@ -16,7 +16,10 @@ import { RationoApiError } from './api-client.js';
  *
  * Write tools carry no domain rules of their own: ownership, plan-range checks
  * and cell uniqueness are enforced by the API and surface here as typed errors.
- * Confirmation gating for destructive tools is R-3.6, idempotency keys R-3.5.
+ * Concurrency (`version` → `If-Match`) and retry safety (`idempotencyKey` →
+ * `Idempotency-Key`) are pure pass-through: both travel as headers and never
+ * enter the JSON body (contract §4, §6). Confirmation gating for destructive
+ * tools is R-3.6.
  */
 const RECIPES_PATH = '/api/planner/recipes';
 const PLANS_PATH = '/api/planner/plans';
@@ -25,6 +28,20 @@ const uuid = z.string().uuid();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD');
 const mealSlot = z.enum(['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2']);
 
+/**
+ * Retry key accepted by every mutating tool (contract §6). It goes into the
+ * `Idempotency-Key` header, never into the body, and the tool schema documents
+ * that the agent should reuse one key per logical retry.
+ */
+const idempotencyKey = z
+  .string()
+  .uuid()
+  .optional()
+  .describe(
+    'UUID for safe retries. Reuse the same value when retrying the same ' +
+      'logical operation: the API replays the first response instead of writing twice.',
+  );
+
 /** Just the read capability a tool needs; keeps tests free of a real client. */
 export interface ReadClient {
   get<T>(path: string): Promise<T>;
@@ -32,9 +49,14 @@ export interface ReadClient {
 
 /** Full surface the write tools need; the API client implements both. */
 export interface WriteClient extends ReadClient {
-  post<T>(path: string, body?: unknown): Promise<T>;
-  patch<T>(path: string, body?: unknown, version?: number): Promise<T>;
-  delete<T>(path: string): Promise<T>;
+  post<T>(path: string, body?: unknown, options?: MutationOptions): Promise<T>;
+  patch<T>(path: string, body?: unknown, version?: number, options?: MutationOptions): Promise<T>;
+  delete<T>(path: string, options?: MutationOptions): Promise<T>;
+}
+
+/** Headers that never become part of the JSON body (contract §4, §6). */
+export interface MutationOptions {
+  idempotencyKey?: string;
 }
 
 function textResult(payload: unknown) {
@@ -157,12 +179,18 @@ const recipeFields = {
 };
 
 /**
- * Write tools (task R-3.4).
+ * Write tools (tasks R-3.4, R-3.5).
  *
  * Each one is a single REST mutation. They intentionally do not read-then-write
  * on the agent's behalf: the contract (§1) makes the agent do the fresh read and
  * pass the version back, so a lost race surfaces as `conflict` instead of being
  * silently overwritten. `remove_meal_plan_item` is a soft delete server-side.
+ *
+ * `idempotencyKey` makes retries safe (contract §6), but it does not make a tool
+ * idempotent by itself: a second call without a key still writes a duplicate
+ * (create) or fails (update → 409, delete → 404). `idempotentHint` therefore
+ * stays false wherever a blind retry would create or lose data; it is true only
+ * where the tool's effect is a set-to-value (item move) or an already-gone row.
  */
 export function registerWriteTools(server: McpServer, client: WriteClient): void {
   server.registerTool(
@@ -173,10 +201,11 @@ export function registerWriteTools(server: McpServer, client: WriteClient): void
         'Create a recipe owned by the authenticated user. Only `title` is required; ' +
         'omitted list fields default to empty arrays. Returns the created recipe with ' +
         'its `id` and `version`.',
-      inputSchema: recipeFields,
+      inputSchema: { ...recipeFields, idempotencyKey },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    (args) => runTool(() => client.post(RECIPES_PATH, args)),
+    ({ idempotencyKey: key, ...body }) =>
+      runTool(() => client.post(RECIPES_PATH, body, { idempotencyKey: key })),
   );
 
   server.registerTool(
@@ -192,12 +221,15 @@ export function registerWriteTools(server: McpServer, client: WriteClient): void
         version: z.number().int().min(1).describe('Version you read; guards against lost updates'),
         ...recipeFields,
         title: recipeFields.title.optional(),
+        idempotencyKey,
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    ({ recipeId, version, ...patch }) =>
+    ({ recipeId, version, idempotencyKey: key, ...patch }) =>
       runTool(() =>
-        client.patch(`${RECIPES_PATH}/${encodeURIComponent(recipeId)}`, patch, version),
+        client.patch(`${RECIPES_PATH}/${encodeURIComponent(recipeId)}`, patch, version, {
+          idempotencyKey: key,
+        }),
       ),
   );
 
@@ -212,10 +244,12 @@ export function registerWriteTools(server: McpServer, client: WriteClient): void
         title: z.string().max(255).nullable().optional(),
         startDate: isoDate.describe('First day, YYYY-MM-DD'),
         endDate: isoDate.describe('Last day, YYYY-MM-DD'),
+        idempotencyKey,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    (args) => runTool(() => client.post(PLANS_PATH, args)),
+    ({ idempotencyKey: key, ...body }) =>
+      runTool(() => client.post(PLANS_PATH, body, { idempotencyKey: key })),
   );
 
   server.registerTool(
@@ -233,11 +267,16 @@ export function registerWriteTools(server: McpServer, client: WriteClient): void
         mealSlot: mealSlot.describe('Meal slot of the cell'),
         servingsPlanned: z.number().int().min(1).max(50).optional().describe('Defaults to 1'),
         notes: z.string().max(1000).nullable().optional(),
+        idempotencyKey,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    ({ planId, ...body }) =>
-      runTool(() => client.post(`${PLANS_PATH}/${encodeURIComponent(planId)}/items`, body)),
+    ({ planId, idempotencyKey: key, ...body }) =>
+      runTool(() =>
+        client.post(`${PLANS_PATH}/${encodeURIComponent(planId)}/items`, body, {
+          idempotencyKey: key,
+        }),
+      ),
   );
 
   server.registerTool(
@@ -255,14 +294,17 @@ export function registerWriteTools(server: McpServer, client: WriteClient): void
         mealSlot: mealSlot.optional().describe('New meal slot'),
         servingsPlanned: z.number().int().min(1).max(50).optional(),
         notes: z.string().max(1000).nullable().optional(),
+        idempotencyKey,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
-    ({ planId, itemId, ...patch }) =>
+    ({ planId, itemId, idempotencyKey: key, ...patch }) =>
       runTool(() =>
         client.patch(
           `${PLANS_PATH}/${encodeURIComponent(planId)}/items/${encodeURIComponent(itemId)}`,
           patch,
+          undefined,
+          { idempotencyKey: key },
         ),
       ),
   );
@@ -278,13 +320,15 @@ export function registerWriteTools(server: McpServer, client: WriteClient): void
       inputSchema: {
         planId: uuid.describe('Meal plan UUID'),
         itemId: uuid.describe('Plan item UUID'),
+        idempotencyKey,
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
-    ({ planId, itemId }) =>
+    ({ planId, itemId, idempotencyKey: key }) =>
       runTool(() =>
         client.delete(
           `${PLANS_PATH}/${encodeURIComponent(planId)}/items/${encodeURIComponent(itemId)}`,
+          { idempotencyKey: key },
         ),
       ),
   );
