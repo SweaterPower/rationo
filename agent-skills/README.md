@@ -9,19 +9,15 @@ This directory holds **skill content for AI agents** that interact with the Rati
 
 ```
 agent-skills/
+├── INSTALL.md            — how to connect the server to OpenClaw, Claude Desktop, Cursor
 └── rationo/
-    ├── SKILL.md              — entry point, always read first
-    ├── principles.md         — LLM/code boundary, error handling
-    ├── auth.md               — how to authenticate via MCP
-    ├── recipes.md            — recipe CRUD workflow
-    ├── meal-plans.md         — meal plan CRUD + generation workflow
-    ├── shopping-list.md      — shopping list operations
-    ├── consumption-log.md    — diet tracking (weight, meals consumed)
-    ├── inventory.md          — what's at home
-    ├── synthesis.md          — "what to cook" / recipe pairing
-    ├── reporting.md          — "how did I eat this week"
-    └── examples/             — annotated conversation transcripts
+    ├── SKILL.md          — entry point, always read first (tool table + core rules)
+    ├── principles.md     — LLM/code boundary, no-guess rules, conflict handling
+    ├── auth.md           — how the agent is authenticated, and the error codes it will see
+    └── errors.md         — what to do on 409 / 429 / 412, confirmations, safe retries
 ```
+
+Four files, and only these four. Anything an agent needs must fit here or be pointed at from `SKILL.md`.
 
 ## How an agent uses these files
 
@@ -29,31 +25,33 @@ The agent loads `SKILL.md` whenever a user query matches the "rationo" topic (vi
 
 This is the same pattern OpenClaw uses for its built-in skills (`~/.openclaw/skills/<name>/SKILL.md`). It is **not** OpenClaw-specific — any agent that understands "load this markdown on topic match" can use these files.
 
-## How an OpenClaw user installs the skill
+## Installing
 
-```bash
-# one-time setup
-mkdir -p ~/.openclaw/skills/rationo
-ln -s /root/projects/rationo/agent-skills/rationo ~/.openclaw/skills/rationo
-```
+Full instructions, including how to mint the agent token, live in **[`INSTALL.md`](./INSTALL.md)**. The short version:
 
-(or copy if symlinks aren't your thing).
-
-For other agents (Claude Desktop, Cursor), point them at this directory in their skill configuration. The files are pure markdown — no runtime dependency on OpenClaw.
+1. Build the MCP server once: `npm install && npm run build -w @rationo/mcp` → `packages/mcp/dist/index.js`.
+2. Point your MCP client at that file and give it `RATIONO_AGENT_TOKEN` (or `RATIONO_USER_ID` in dev).
+3. Install this folder as a skill: `openclaw skills install /path/to/rationo/agent-skills/rationo`.
+   `SKILL.md` starts with YAML frontmatter (`name` + `description`) because OpenClaw requires it;
+   keep it when you edit the file.
 
 ## Versioning
 
-Skills are versioned with the API they describe. The MCP server (`packages/mcp/`) checks at startup that its version matches the skill's stated API version. If they diverge, the MCP server refuses to start and prints a clear error.
+Skills are versioned with the API they describe: an API change and the matching skill edit land in
+the same PR. `SKILL.md` carries the `API version` / `Last reviewed` header for humans.
+
+The MCP server does **not** check the skill version at startup — there is no such handshake in the
+code, and an agent that assumes one exists will misread a plain tool error. If a skill looks stale,
+compare its `Last reviewed` date with `git log` on this directory.
 
 ## Contributing
 
 When you change an API endpoint:
 
 1. Update the OpenAPI in `apps/api/src/openapi.ts` (or wherever it lives).
-2. Update the matching section in `agent-skills/rationo/<topic>.md`.
-3. Update `agent-skills/rationo/SKILL.md` if the workflow changes.
-4. Bump the API version comment at the top of each skill file.
-
-When you change a domain rule (e.g., confirmation flow changes), update `principles.md`.
+2. Update the matching section in `agent-skills/rationo/SKILL.md` — the tool table is the single
+   place that lists what exists, so new tools and removed tools both change there.
+3. Update `principles.md` / `errors.md` when a domain rule changes (confirmation flow, error codes).
+4. Bump the `Last reviewed` date in `SKILL.md`.
 
 The skill is documentation, but documentation that the agent trusts. Treat it like code: review it, test it, version it.

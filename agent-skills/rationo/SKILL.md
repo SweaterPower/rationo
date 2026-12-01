@@ -1,3 +1,8 @@
+---
+name: rationo
+description: Use when the user asks about their Rationo meal plans, recipes or shopping lists — how to read and change them through the Rationo MCP tools, including the confirmation rules for deletions.
+---
+
 <!--
 API version: v1
 Last reviewed: 2026-12-01

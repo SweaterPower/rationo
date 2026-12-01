@@ -1,0 +1,173 @@
+# Installing Rationo for an agent
+
+Rationo talks to agents over **MCP** (a local process that speaks JSON-RPC on stdio), plus a
+**skill** — a folder of markdown that tells the agent how to use those tools. You install two
+things: the MCP server, and (optionally but recommended) the skill.
+
+Files involved:
+
+| Piece | Where | What it is |
+|---|---|---|
+| MCP server | `packages/mcp` in this repo → `dist/index.js` | the only thing an MCP client must launch |
+| Skill | `agent-skills/rationo/` (`SKILL.md`, `principles.md`, `auth.md`, `errors.md`) | plain markdown, read by the agent |
+
+Nothing is published to npm yet (`@rationo/mcp` is `private`), so every client below launches the
+**built file from your checkout** by absolute path. Build it once:
+
+```bash
+cd /path/to/rationo
+npm install
+npm run build -w @rationo/mcp
+# → /path/to/rationo/packages/mcp/dist/index.js
+```
+
+## 1. Get an agent token
+
+The server can only work with credentials that are configured on the server side — you never paste
+a token into a chat. There are two options:
+
+**Bearer token (recommended, works in production too).** Sign an HS256 token with the same
+`AUTH_SECRET` the API uses; it carries the acting user id and lives 30 days:
+
+```bash
+cd /path/to/rationo
+set -a; . ./.env; set +a        # loads AUTH_SECRET
+npx tsx -e "import {issueAgentToken} from './apps/api/src/middleware/agent-token.ts'; \
+console.log(issueAgentToken({userId: '<your-user-id>', secret: process.env.AUTH_SECRET!}))"
+```
+
+Copy the printed string into the client config as `RATIONO_AGENT_TOKEN` (section 2, 3 or 4 below).
+Revoking it means rotating `AUTH_SECRET` — that invalidates every agent token at once.
+
+**Dev shortcut (never in production).** `RATIONO_USER_ID=<uuid>` instead of the token. The API
+trusts this header only when `NODE_ENV` is not `production` and replaces it with a 401 otherwise.
+
+There is **no `rationo-mcp login` command yet** and no OAuth flow: `docs/mcp-strategy.md` §6
+describes where that is going, but today the token is minted by hand with the command above.
+
+Environment the server understands:
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `RATIONO_AGENT_TOKEN` | one of these two | bearer for every REST call |
+| `RATIONO_USER_ID` | one of these two | dev-only identity, ignored in production |
+| `RATIONO_API_URL` | no | API base URL, default `http://localhost:3001` |
+| `RATIONO_TIMEOUT_MS` | no | per-request timeout, default `10000` |
+
+If neither credential is set the server still starts and answers the handshake, but every tool call
+fails with `unauthorized` and the message «set RATIONO_USER_ID (dev) or RATIONO_AGENT_TOKEN
+(bearer) before starting».
+
+## 2. OpenClaw
+
+MCP server — use the template form so the token stays in your shell environment and not in
+`openclaw.json`:
+
+```bash
+export RATIONO_AGENT_TOKEN='<token from step 1>'
+
+openclaw mcp add rationo \
+  --command node \
+  --arg /path/to/rationo/packages/mcp/dist/index.js \
+  --env RATIONO_API_URL=http://localhost:3001 \
+  --env 'RATIONO_AGENT_TOKEN=${RATIONO_AGENT_TOKEN}'
+```
+
+Without `RATIONO_AGENT_TOKEN` exported in the shell that runs OpenClaw, the config loader reports
+`missing env var ... feature using this value will be unavailable` and the server gets no token.
+
+Check it before trusting it:
+
+```bash
+openclaw mcp probe rationo     # → "rationo: 14 tools"
+openclaw mcp doctor            # → "rationo: ok"; a literal-token warning means the ${…} template is gone
+```
+
+Skill — install the folder; OpenClaw copies it into the agent workspace
+(`~/.openclaw/workspace/skills/rationo` for the default agent):
+
+```bash
+openclaw skills install /path/to/rationo/agent-skills/rationo
+openclaw skills info rationo   # → "rationo ✓ Ready"
+```
+
+`skills install` refuses a folder whose `SKILL.md` has no YAML frontmatter (`description is
+required`) — the copy in this repo has it, so install the directory as-is instead of hand-copying
+only `SKILL.md`.
+
+## 3. Claude Desktop
+
+Edit the config file (create it if missing) and restart the app:
+
+- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+
+```json
+{
+  "mcpServers": {
+    "rationo": {
+      "command": "node",
+      "args": ["/path/to/rationo/packages/mcp/dist/index.js"],
+      "env": {
+        "RATIONO_API_URL": "http://localhost:3001",
+        "RATIONO_AGENT_TOKEN": "<token from step 1>"
+      }
+    }
+  }
+}
+```
+
+Desktop has no skills directory, so the playbook is loaded as knowledge instead: open a Rationo
+project (or the chat's custom instructions) and attach `agent-skills/rationo/` — `SKILL.md` first,
+`principles.md` second, the other two on demand. Without that, the tools still work but the agent
+has none of the rules about confirmations and retries.
+
+## 4. Cursor
+
+Project file `.cursor/mcp.json`, or `~/.cursor/mcp.json` for every project — same shape as above:
+
+```json
+{
+  "mcpServers": {
+    "rationo": {
+      "command": "node",
+      "args": ["/path/to/rationo/packages/mcp/dist/index.js"],
+      "env": {
+        "RATIONO_API_URL": "http://localhost:3001",
+        "RATIONO_AGENT_TOKEN": "<token from step 1>"
+      }
+    }
+  }
+}
+```
+
+Reload the window, then check the MCP panel lists 14 `rationo` tools. For the playbook, add a rule
+file (`.cursor/rules/rationo.mdc`) whose body is the content of `SKILL.md`, and tell the agent to
+follow `agent-skills/rationo/principles.md` for anything that changes data.
+
+## 5. Prove it works
+
+In any client, ask for a read first — it needs no arguments and proves auth end to end:
+
+> list my meal plans
+
+Expected: a list, possibly empty (an empty list is a normal answer). Then a gated call:
+
+> delete my plan «Test»
+
+Expected: **no deletion** — the tool returns a preview and asks for confirmation; only after you say
+yes and the agent calls again with the preview id does anything change.
+
+| What you see | What it means |
+|---|---|
+| a list of plans | working |
+| `unauthorized` | token missing, wrong `AUTH_SECRET`, or `RATIONO_USER_ID` in production |
+| «set RATIONO_USER_ID … or RATIONO_AGENT_TOKEN» | the client did not pass the env vars at all |
+| `network_error` | `RATIONO_API_URL` unreachable from the client's machine (containers: use the service name, e.g. `http://api:3001`) |
+| the client reports a JSON parse error instead of a handshake | something wrote to the server's stdout — launch `dist/index.js` directly, do not wrap it in an echo/logger script |
+
+## 6. Updating
+
+The server follows the repo: `git pull`, then `npm install && npm run build -w @rationo/mcp`. The
+token survives rebuilds; the skill is re-read from disk on the agent's next start, so reinstall it
+only if you copied rather than pointed at the folder.
