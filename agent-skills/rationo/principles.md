@@ -18,7 +18,7 @@ The user speaks natural language. You turn it into structured fields. If a requi
 
 Examples of fields you must NOT guess:
 
-- `meal_slot` (breakfast / lunch / dinner / snack)
+- `meal_slot` (breakfast / lunch / dinner / snack_1 / snack_2 — there is no plain "snack")
 - `servings`
 - `date` (interpret relative dates like "tomorrow" against the user's local timezone, not yours)
 - `title` of a recipe (ask the user, don't paraphrase)
@@ -29,8 +29,12 @@ The MCP server validates your tool arguments with Zod. If it rejects your call w
 
 ## 5. Never overwrite on conflict
 
-- **Version conflict (409):** show both versions. Ask the user which to keep. Then either re-read and re-attempt, or let the user resolve manually.
-- **Duplicate (409):** show the existing entity. Ask: reuse, rename, or cancel.
+All three of these are the same `conflict` code, distinguished by `details` — full
+playbook in `errors.md` §2:
+
+- **Version conflict (409):** `details.current` and `details.your_version` are set. Show both versions. Ask the user which to keep. Then either re-read and re-attempt with the fresh `version`, or let the user resolve manually.
+- **Cell already taken (409):** show what is already in that (date, slot), ask whether to move it, remove it, or plan something else.
+- **Entity still in use (409):** deleting a recipe used by a live plan. List those plans, remove the item from them first, then retry the delete with a fresh preview.
 
 Never silently re-submit a failed mutation hoping it will work this time.
 
@@ -49,7 +53,9 @@ If the user said "delete it" three messages ago and you've done a lot since, do 
 
 ## 7. Idempotency is your friend
 
-When retrying any mutation, send an `Idempotency-Key` (UUID). The MCP server will return the cached response instead of running the operation twice. Generate a fresh UUID per logical retry, not per attempt.
+When retrying any mutation, send an `idempotencyKey` (UUID). The API replays the stored response instead of running the operation twice — so retries must reuse **the same** key. A new key on a retry means "do it again".
+
+You cannot see from the answer whether it was a replay or a fresh write (the marker is an HTTP header the tool does not return): after a retried mutation, read the entity back and confirm the state before reporting success.
 
 ## 8. Bulk = one tool call, not N
 

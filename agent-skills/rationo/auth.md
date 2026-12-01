@@ -34,9 +34,9 @@ Tool failures come back with a machine-readable `code`, not an HTTP status:
 | `unauthorized` | Bearer missing or rejected | Stop, tell the user |
 | `forbidden` | Not the owner | Stop, report a bug |
 | `not_found` | Entity does not exist / not yours | Re-read the list, ask the user |
-| `conflict` | Version conflict or an occupied cell in the plan | See `principles.md` §5 |
+| `conflict` | Version conflict (`details.current` / `your_version`), an occupied plan cell, or an entity still used by a plan | `errors.md` §2 |
 | `already_exists` | Duplicate entity | Ask: reuse, rename, cancel |
-| `rate_limited` | Too many calls; `details.retry_after_seconds` says when | Wait that long, then retry once |
+| `rate_limited` | Too many calls; `details.retry_after_seconds` says when | Retry once only if that value is 5 or less; otherwise tell the user and stop — `errors.md` §3 |
 | `confirmation_required` | Destructive tool called without `previewId` | Show the preview, get a "yes", repeat with `previewId` |
 | `internal_error` | Backend error | One retry, then tell the user |
 | `network_error` | The server could not reach Rationo | One retry, then tell the user |

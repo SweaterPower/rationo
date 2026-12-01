@@ -54,8 +54,8 @@ All writes accept an optional `idempotencyKey` (a UUID). Pass it on retries so a
 - The database is the source of truth. Your conversation history is not.
 - Always `GET` before you `POST`. Especially before updates.
 - Destructive operations are gated by the tool itself: the first call returns a preview and changes nothing.
-- On `conflict` with `current` / `your_version`: show both versions. Never auto-overwrite.
-- On a 409 that says the cell is already taken: show what is there, ask whether to move or drop it. Never retry blindly.
+- On `conflict`: it covers three different problems — a version conflict (has `current` / `your_version`), an occupied plan cell, and an entity still used by a plan. Show the current state and ask; never resubmit the same write. Full playbook in `errors.md`.
+- On `rate_limited`: retry once only if `details.retry_after_seconds` is 5 or less, otherwise tell the user and stop (`errors.md` §3).
 - Secrets (bearer tokens) are held by the MCP server. You do not see them. Never try to.
 - When unsure: read the relevant part of `principles.md`, then act.
 
@@ -91,6 +91,7 @@ You will. Soft delete means data is not lost: tell the user honestly what happen
 ## See also
 
 - `principles.md` — non-negotiable rules
+- `errors.md` — what to do on 409 / 429 / 412, confirmation flow, safe retries, recovering from a mistake
 - `auth.md` — authentication details
 - `/docs/llm-agent-contract.md` in the Rationo repo — the formal contract you operate under
 - `/docs/mcp-strategy.md` — the MCP server design
