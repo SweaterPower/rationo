@@ -1,6 +1,6 @@
 <!--
 API version: v1
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-01
 If you change the Rationo API, update this file in the same PR.
 -->
 # Rationo — Agent Skill (root)
@@ -70,7 +70,7 @@ All writes accept an optional `idempotencyKey` (a UUID). Pass it on retries so a
 
 The `previewId` is single-use, expires in 10 minutes, and is bound to the object you were shown — using it for a different object is rejected. If the user said "delete it" three messages ago and you have done a lot since, re-confirm.
 
-Deletes are soft: tell the user the recipe/plan can be brought back from the web UI for 30 days. Restoring inside a conversation is not possible — there is no restore tool.
+Deletes are soft, but only plans can come back: deleted meal plans can be restored from the web UI for 30 days; deleted recipes and removed plan items cannot be restored — say that plainly and do not promise recovery. Restoring inside a conversation is not possible — there is no restore tool.
 
 ## When the user says "create" / "add" / "создай"
 
