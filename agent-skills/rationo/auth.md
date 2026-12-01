@@ -34,7 +34,7 @@ Tool failures come back with a machine-readable `code`, not an HTTP status:
 | `unauthorized` | Bearer missing or rejected | Stop, tell the user |
 | `forbidden` | Not the owner | Stop, report a bug |
 | `not_found` | Entity does not exist / not yours | Re-read the list, ask the user |
-| `conflict` | Version conflict (`details.current` / `your_version`), an occupied plan cell, or an entity still used by a plan | `errors.md` §2 |
+| `conflict` | Version conflict (`details.current` / `your_version`), an occupied plan cell, an entity still used by a plan, or a same-key retry whose first attempt is still in flight ("…already in progress") | `errors.md` §2 — the last one is not a real conflict: wait ~30 s, retry the same call with the same key |
 | `already_exists` | Duplicate entity | Ask: reuse, rename, cancel |
 | `rate_limited` | Too many calls; `details.retry_after_seconds` says when | Retry once only if that value is 5 or less; otherwise tell the user and stop — `errors.md` §3 |
 | `confirmation_required` | Destructive tool called without `previewId` | Show the preview, get a "yes", repeat with `previewId` |

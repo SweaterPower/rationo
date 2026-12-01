@@ -54,7 +54,7 @@ All writes accept an optional `idempotencyKey` (a UUID). Pass it on retries so a
 - The database is the source of truth. Your conversation history is not.
 - Always `GET` before you `POST`. Especially before updates.
 - Destructive operations are gated by the tool itself: the first call returns a preview and changes nothing.
-- On `conflict`: it covers three different problems — a version conflict (has `current` / `your_version`), an occupied plan cell, and an entity still used by a plan. Show the current state and ask; never resubmit the same write. Full playbook in `errors.md`.
+- On `conflict`: it covers four different problems — a version conflict (has `current` / `your_version`), an occupied plan cell, an entity still used by a plan, and a `network_error` retry whose first attempt is still running ("…already in progress" → wait ~30 s, retry the same call with the same `idempotencyKey`). For the first three, show the current state and ask; never resubmit the same write. Full playbook in `errors.md`.
 - On `rate_limited`: retry once only if `details.retry_after_seconds` is 5 or less, otherwise tell the user and stop (`errors.md` §3).
 - Secrets (bearer tokens) are held by the MCP server. You do not see them. Never try to.
 - When unsure: read the relevant part of `principles.md`, then act.

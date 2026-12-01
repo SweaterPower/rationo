@@ -29,14 +29,17 @@ The MCP server validates your tool arguments with Zod. If it rejects your call w
 
 ## 5. Never overwrite on conflict
 
-All three of these are the same `conflict` code, distinguished by `details` — full
-playbook in `errors.md` §2:
+The same `conflict` code covers four situations, distinguished by `details` and, when
+there is none, by the message — full playbook in `errors.md` §2:
 
 - **Version conflict (409):** `details.current` and `details.your_version` are set. Show both versions. Ask the user which to keep. Then either re-read and re-attempt with the fresh `version`, or let the user resolve manually.
 - **Cell already taken (409):** show what is already in that (date, slot), ask whether to move it, remove it, or plan something else.
 - **Entity still in use (409):** deleting a recipe used by a live plan. List those plans, remove the item from them first, then retry the delete with a fresh preview.
+- **Key still in flight (409):** "…already in progress" after retrying a mutation. Your first attempt has not finished; wait ~30 s and retry with the **same** `idempotencyKey`. This one is the exception to the rule below — repeating it unchanged is correct.
 
-Never silently re-submit a failed mutation hoping it will work this time.
+Never silently re-submit a failed mutation hoping it will work this time. (A same-key
+retry that waits out the in-flight lock is not "hoping": it is the retry the protocol
+asks for — see §7.)
 
 ## 6. Confirm destructive actions
 
@@ -54,6 +57,10 @@ If the user said "delete it" three messages ago and you've done a lot since, do 
 ## 7. Idempotency is your friend
 
 When retrying any mutation, send an `idempotencyKey` (UUID). The API replays the stored response instead of running the operation twice — so retries must reuse **the same** key. A new key on a retry means "do it again".
+
+The first attempt may still be running when you retry: the tool gives up at 10 s while the
+API holds the key for 30 s. A retry inside that window answers `409` "…already in
+progress" — wait it out and retry the same key, never a new one.
 
 You cannot see from the answer whether it was a replay or a fresh write (the marker is an HTTP header the tool does not return): after a retried mutation, read the entity back and confirm the state before reporting success.
 

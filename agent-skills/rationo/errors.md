@@ -35,20 +35,29 @@ Never invent a "yes". Never reuse a `previewId` for a second action. If the huma
 said "delete it" several messages ago and you have done other work since, re-confirm
 — a stale intention is not a confirmation.
 
-## 2. 409 — one code, three different problems
+## 2. 409 — one code, four different problems
 
-Rationo answers three unrelated situations with HTTP 409, and all three reach you as
-`code: "conflict"`. They are told apart by `details`:
+Rationo answers four unrelated situations with HTTP 409, and all four reach you as
+`code: "conflict"`. Read `details` first; when there is none, the message text is the
+only discriminator, so match it against the table rather than guessing:
 
 | Cause | How you recognise it | What you do |
 |---|---|---|
 | **Version conflict** — someone changed the entity after you read it | `details.current` and `details.your_version` are present; message "Entity was modified since you read it." | Show both versions (what you had vs. what is there now). Ask which to keep. Never re-submit the same write hoping it lands |
 | **Cell is occupied** — that (date, slot) already has a meal | no `details`; message "That slot already has a meal. Remove it first, or move it." | Read the plan, show what is already in that cell, ask: move it, remove it, or pick another cell |
 | **Entity still in use** — deleting a recipe that a live plan uses | no `details`; message "Recipe is used in a meal plan. Remove it from plans first." | List the plans that use it, offer to remove the item from those plans first, then retry the delete with a **fresh** preview |
+| **Key still in flight** — an earlier attempt with the same `idempotencyKey` has not finished | no `details`; message "A request with this Idempotency-Key is already in progress." | Wait ~30 seconds (that is how long the key stays claimed), then repeat the **same** call with the **same** key. Do not take a new key, do not rewrite the call, do not go read the entity instead |
 
-Rules for all three: read first (`get_recipe` / `get_meal_plan`), show the human the
-current state, then act on their decision. A retry of the identical call is always
-wrong — nothing about a conflict gets better by repeating it.
+The in-flight case is normal, not an error: you get it after a `network_error` (the tool
+times out at 10 s) while the server is still working on your first attempt, or when you
+genuinely send two writes at once. The work is not lost and nothing got written twice —
+one only has to finish before the retry is let through.
+
+Rules for the first three: read first (`get_recipe` / `get_meal_plan`), show the human the
+current state, then act on their decision. Repeating the identical call is wrong for them
+— nothing about a conflict of that kind gets better by repeating it. The in-flight case is
+the one exception: repeating the identical call *with the same key* is exactly right, once
+the short lock has expired.
 
 After a version conflict, when you re-attempt: re-read the entity, take the fresh
 `version`, and send that. The write you originally composed may no longer make sense
@@ -104,18 +113,26 @@ Two things to know anyway:
 | `not_found` | Re-read the list. The entity may have been deleted or never existed. Ask the human before recreating anything |
 | `already_exists` | A duplicate. Offer: reuse the existing one, rename yours, or cancel. Note: no endpoint emits this tag today — duplicates are caught by comparing titles yourself |
 | `internal_error` | One retry, then tell the human. Do not show the raw body |
-| `network_error` | One retry, then tell the human the server was unreachable |
+| `network_error` | One retry, then tell the human the server was unreachable. Retry with the **same** `idempotencyKey`; if that lands on `409` "already in progress", the first attempt was still running — wait ~30 s and retry again (§2, §6) |
 
 ## 6. Retrying safely
 
 - Retry a mutation only with the **same** `idempotencyKey` as the first attempt. A new
   key means "do it again", which is how you end up with two recipes.
+- Your first attempt can still be running when you retry. The tool gives up after 10 s;
+  the server keeps the key claimed for 30 s. A retry that lands inside that window gets
+  the in-flight `409 conflict` ("…already in progress", §2) — that is the lock telling you
+  to wait, not a real conflict. Wait for it to clear (~30 s), then retry the same key.
+  Never answer it with a new key: that is what creates the duplicate.
 - A retry with the same key is *safe*, but you cannot tell from the answer whether it
   was a replay or a fresh write — the replay marker lives in an HTTP header the tool
   does not return. So after any retried mutation, `get_recipe` / `get_meal_plan` and
-  confirm the state before telling the human what happened.
-- Only `429` (within the threshold) and the two transient codes at the bottom of §5 are
-  retryable. A 4xx means the request is wrong; repeating it makes it worse.
+  confirm the state before telling the human what happened. (The key store lives in
+  Redis: if Redis is down the API skips idempotency entirely and a retry *does* write
+  again. Re-reading the entity afterwards is what catches that.)
+- Only `429` (within the threshold), the in-flight `409` (same key, after the wait) and
+  the two transient codes at the bottom of §5 are retryable. Any other 4xx means the
+  request is wrong; repeating it makes it worse.
 
 ## 7. When something has already gone wrong
 
