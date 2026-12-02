@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { HTTPException } from 'hono/http-exception';
 import { PlannerService, PlannerError, VersionConflictError } from '../planner/service.js';
+import { parseIfMatch, IfMatchError } from '../utils/version.js';
 import {
   addPlanItemSchema,
   addShoppingItemSchema,
@@ -53,15 +54,22 @@ const userId = (c: any) => c.get('userId') as string;
 
 /**
  * Resolve the concurrency token from `If-Match: <n>` (preferred) or the body's
- * `version` field. Returns undefined when the client sent neither.
+ * `version` field. Returns undefined when the client sent neither, which keeps
+ * the write unconditional (last-write-wins).
+ *
+ * A header that is present but unreadable is a client bug, not an absent guard:
+ * answering 400 is the only way the caller finds out its concurrency check never
+ * ran. Silently falling back to the body — or to last-write-wins — hides a lost
+ * update behind a 200.
  */
 function expectedVersion(c: any, bodyVersion?: number): number | undefined {
-  const header = c.req.header('If-Match');
-  if (header) {
-    const n = parseInt(header.replace(/[^0-9]/g, ''), 10);
-    if (!Number.isNaN(n)) return n;
+  try {
+    const fromHeader = parseIfMatch(c.req.header('If-Match'));
+    return fromHeader ?? bodyVersion;
+  } catch (err) {
+    if (err instanceof IfMatchError) throw new HTTPException(400, { message: err.message });
+    throw err;
   }
-  return bodyVersion;
 }
 
 // ── Recipes ────────────────────────────────────────────────────────────────
