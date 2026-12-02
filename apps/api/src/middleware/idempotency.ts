@@ -14,7 +14,9 @@ import { logger } from './logger.js';
  *  - Only successful (2xx) responses are cached, so a failed first attempt can
  *    be retried with the same key.
  *  - A key in flight is held with a short lock to reject concurrent duplicates.
- *  - Redis is optional: if unavailable, the middleware is a pass-through.
+ *  - Redis is optional: if unavailable, the middleware is a pass-through. The
+ *    pass-through is guaranteed: the pre-flight (replay + claim) is isolated
+ *    from `next()`, so a Redis error can never skip the handler.
  */
 
 const TTL_SECONDS = 24 * 60 * 60;
@@ -40,9 +42,13 @@ export function idempotency() {
     const userId = c.get('userId') || 'anonymous';
     const cacheKey = keyFor(userId, idempotencyKey);
     const lockKey = `${cacheKey}:lock`;
-    const redis = getRedis();
+    let redis: ReturnType<typeof getRedis> | undefined;
+    let lockHeld = false;
 
+    // Phase 1 — pre-flight. Any Redis problem here degrades to pass-through.
     try {
+      redis = getRedis();
+
       // 1. Replay a previously stored response, if any.
       const stored = await redis.get(cacheKey);
       if (stored) {
@@ -63,27 +69,37 @@ export function idempotency() {
           409,
         );
       }
-
-      await next();
-
-      // 3. Persist the successful response for future replays.
-      if (c.res.status >= 200 && c.res.status < 300) {
-        const body = await c.res.clone().text();
-        const cached: CachedResponse = {
-          status: c.res.status,
-          body,
-          contentType: c.res.headers.get('content-type'),
-        };
-        await redis.set(cacheKey, JSON.stringify(cached), 'EX', TTL_SECONDS);
-      }
+      lockHeld = true;
     } catch (err: any) {
       // Redis down or unexpected: never block the request, just log.
       logger.warn({ err: err?.message }, 'Idempotency layer skipped');
+      redis = undefined;
+    }
+
+    // Phase 2 — the operation always runs exactly once, whatever phase 1 did.
+    try {
+      await next();
     } finally {
-      try {
-        await redis.del(lockKey);
-      } catch {
-        // ignore
+      if (redis && lockHeld) {
+        // 3. Persist the successful response for future replays.
+        try {
+          if (c.res && c.res.status >= 200 && c.res.status < 300) {
+            const body = await c.res.clone().text();
+            const cached: CachedResponse = {
+              status: c.res.status,
+              body,
+              contentType: c.res.headers.get('content-type'),
+            };
+            await redis.set(cacheKey, JSON.stringify(cached), 'EX', TTL_SECONDS);
+          }
+        } catch (err: any) {
+          logger.warn({ err: err?.message }, 'Idempotency response not cached');
+        }
+        try {
+          await redis.del(lockKey);
+        } catch {
+          // ignore
+        }
       }
     }
   });
