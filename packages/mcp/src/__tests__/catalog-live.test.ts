@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RationoApiClient } from '../api-client.js';
+import { liveEnv } from '../live-env.js';
 import { createServer } from '../server.js';
 
 /**
@@ -16,7 +17,9 @@ import { createServer } from '../server.js';
  *
  * Runs only when `RATIONO_LIVE_API_URL` points at a running API, so a bare
  * checkout keeps `npm test` hermetic: without the variable every case here is
- * skipped, not red.
+ * skipped, not red. The skip is only for `npm test`; a live run started through
+ * `npm run test:live` fails loudly instead, because `vitest.live.config.ts`
+ * refuses to start when the variable is missing (see `live-env.ts`, task R-C1).
  *
  *   RATIONO_LIVE_API_URL=http://localhost:3001 npm run test:live -w @rationo/mcp
  *
@@ -26,10 +29,11 @@ import { createServer } from '../server.js';
  * neither share the per-user rate-limit bucket nor trip each other's plan
  * cells; everything created is soft-deleted again in `afterAll`.
  */
-const LIVE_URL = process.env.RATIONO_LIVE_API_URL?.trim().replace(/\/+$/, '');
-const LIVE_USER_ID = process.env.RATIONO_LIVE_USER_ID?.trim() || randomUUID();
+const LIVE = liveEnv();
+const LIVE_URL = LIVE?.apiUrl;
+const LIVE_USER_ID = LIVE?.userId;
 
-const describeLive = LIVE_URL ? describe : describe.skip;
+const describeLive = LIVE ? describe : describe.skip;
 
 /** Names frozen by the catalog in `docs/mcp-strategy.md` §4 minus the unbuilt ones. */
 const READ_TOOLS = [

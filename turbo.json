@@ -16,7 +16,9 @@
     "USDA_FDC_API_KEY",
     "EDAMAM_APP_ID",
     "EDAMAM_APP_KEY",
-    "NEXT_PUBLIC_API_URL"
+    "NEXT_PUBLIC_API_URL",
+    "RATIONO_LIVE_API_URL",
+    "RATIONO_LIVE_USER_ID"
   ],
   "tasks": {
     "build": {
@@ -29,6 +31,10 @@
     },
     "test": {
       "inputs": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"]
+    },
+    "test:live": {
+      "cache": false,
+      "inputs": ["src/**/*.ts", "test/**/*.ts"]
     },
     "lint": {
       "dependsOn": ["^build"]
