@@ -8,12 +8,39 @@
 //   - a task has sat in `doing` for hours (a timed-out shift leaves exactly
 //     that, and the single-writer guard then freezes every lane).
 // Every other check exits with fire:false (no tokens spent).
-import { readFileSync } from 'node:fs';
+//
+// Repetition is bounded by a local state file, independently of how the
+// scheduler dedupes: the same signature is reported at most once per
+// COOLDOWN_MS, and a dry queue at most once per DRY_COOLDOWN_MS.
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const md = readFileSync(join(root, 'docs', 'backlog.md'), 'utf8');
+
+const STATE_DIR = '/root/.openclaw/workspace/rationo-jobs';
+const STATE_FILE = join(STATE_DIR, 'manager-state.json');
+const COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const DRY_COOLDOWN_MS = 12 * 60 * 60 * 1000;
+
+function readState() {
+  try {
+    return JSON.parse(readFileSync(STATE_FILE, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function writeState(next) {
+  try {
+    mkdirSync(STATE_DIR, { recursive: true });
+    writeFileSync(STATE_FILE, `${JSON.stringify(next, null, 2)}\n`);
+  } catch {
+    // A read-only workspace must not break the check: better to report twice
+    // than to silently stop reporting.
+  }
+}
 
 const rows = [];
 for (const line of md.split('\n')) {
@@ -30,8 +57,7 @@ for (const line of md.split('\n')) {
 const counts = { done: 0, todo: 0, doing: 0, review: 0, blocked: 0, failed: 0 };
 for (const r of rows) if (r.status in counts) counts[r.status] += 1;
 
-// Latest journal timestamp per task, used to spot a row that has been `doing`
-// for hours: a timed-out shift never advances the status.
+// Latest journal timestamp per task: a timed-out shift never advances status.
 const lastEvent = new Map();
 for (const line of md.split('\n')) {
   const m = line.match(/^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC · (R-[\w.]+) ·/);
@@ -57,10 +83,7 @@ const failed = rows.filter((r) => r.status === 'failed').map((r) => r.id);
 const live = counts.todo + counts.doing + counts.review;
 const dry = live === 0;
 
-// Dedupe key includes the UTC day: the same situation is reported once a day,
-// so an unanswered question gets a daily nudge instead of silence forever.
-const day = new Date().toISOString().slice(0, 10);
-const signature = `${day}|${counts.done}/${counts.todo}/${counts.doing}/${counts.review}|${blocked.join(',')}|${failed.join(',')}`;
+const signature = `${counts.done}/${counts.todo}/${counts.doing}/${counts.review}|${blocked.join(',')}|${failed.join(',')}|${stuck.map((s) => s.id).join(',')}`;
 const state = {
   mode: 'manager',
   counts,
@@ -73,7 +96,19 @@ const state = {
 };
 
 if (!dry && blocked.length === 0 && failed.length === 0 && stuck.length === 0) {
+  writeState({ lastQuietAtMs: nowMs, signature });
   console.log(JSON.stringify({ fire: false, state }));
+  process.exit(0);
+}
+
+const previous = readState();
+const cooldown = dry ? DRY_COOLDOWN_MS : COOLDOWN_MS;
+const repeat =
+  previous.signature === signature &&
+  typeof previous.lastFireAtMs === 'number' &&
+  nowMs - previous.lastFireAtMs < cooldown;
+if (repeat) {
+  console.log(JSON.stringify({ fire: false, state: { ...state, repeat: true } }));
   process.exit(0);
 }
 
@@ -108,4 +143,5 @@ if (stuck.length > 0) {
   );
 }
 
+writeState({ lastFireAtMs: nowMs, signature });
 console.log(JSON.stringify({ fire: true, message: lines.join('\n'), state }));
