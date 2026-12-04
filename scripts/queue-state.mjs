@@ -17,7 +17,10 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const md = readFileSync(join(root, 'docs', 'backlog.md'), 'utf8');
+// RATIONO_QUEUE_FILE lets a test point the check at a fixture backlog; the
+// real run always reads the repo tracker.
+const backlogPath = process.env.RATIONO_QUEUE_FILE || join(root, 'docs', 'backlog.md');
+const md = readFileSync(backlogPath, 'utf8');
 
 const STATE_DIR = '/root/.openclaw/workspace/rationo-jobs';
 const STATE_FILE = join(STATE_DIR, 'manager-state.json');
