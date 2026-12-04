@@ -1,6 +1,6 @@
 # Errors, conflicts and recovery — the playbook
 
-Everything here was checked against the running API on 2026-12-01, not copied from
+Everything here was checked against the running API on 2026-12-04, not copied from
 the spec. Tool failures always come back as `{ ok: false, error: { code, message,
 status, details? } }` — branch on `code`, then read `details`. Never parse the
 English sentence to make a decision when a field exists.
@@ -38,15 +38,16 @@ said "delete it" several messages ago and you have done other work since, re-con
 ## 2. 409 — one code, four different problems
 
 Rationo answers four unrelated situations with HTTP 409, and all four reach you as
-`code: "conflict"`. Read `details` first; when there is none, the message text is the
-only discriminator, so match it against the table rather than guessing:
+`code: "conflict"`. Branch on the machine-readable `details.reason` — it is stable;
+the English message is for humans and may be reworded at any time. Every 409 carries
+the tag:
 
-| Cause | How you recognise it | What you do |
-|---|---|---|
-| **Version conflict** — someone changed the entity after you read it | `details.current` and `details.your_version` are present; message "Entity was modified since you read it." | Show both versions (what you had vs. what is there now). Ask which to keep. Never re-submit the same write hoping it lands |
-| **Cell is occupied** — that (date, slot) already has a meal | no `details`; message "That slot already has a meal. Remove it first, or move it." | Read the plan, show what is already in that cell, ask: move it, remove it, or pick another cell |
-| **Entity still in use** — deleting a recipe that a live plan uses | no `details`; message "Recipe is used in a meal plan. Remove it from plans first." | List the plans that use it, offer to remove the item from those plans first, then retry the delete with a **fresh** preview |
-| **Key still in flight** — an earlier attempt with the same `idempotencyKey` has not finished | no `details`; message "A request with this Idempotency-Key is already in progress." | Wait ~30 seconds (that is how long the key stays claimed), then repeat the **same** call with the **same** key. Do not take a new key, do not rewrite the call, do not go read the entity instead |
+| Cause | `details.reason` | Extra fields | What you do |
+|---|---|---|---|
+| **Version conflict** — someone changed the entity after you read it | `version_conflict` | `details.current`, `details.your_version` | Show both versions (what you had vs. what is there now). Ask which to keep. Never re-submit the same write hoping it lands |
+| **Cell is occupied** — that (date, slot) already has a meal | `cell_occupied` | — | Read the plan, show what is already in that cell, ask: move it, remove it, or pick another cell |
+| **Entity still in use** — deleting a recipe that a live plan uses | `entity_in_use` | — | List the plans that use it, offer to remove the item from those plans first, then retry the delete with a **fresh** preview |
+| **Key still in flight** — an earlier attempt with the same `idempotencyKey` has not finished | `key_in_flight` | — | Wait ~30 seconds (that is how long the key stays claimed), then repeat the **same** call with the **same** key. Do not take a new key, do not rewrite the call, do not go read the entity instead |
 
 The in-flight case is normal, not an error: you get it after a `network_error` (the tool
 times out at 10 s) while the server is still working on your first attempt, or when you
@@ -94,10 +95,9 @@ Two things to know anyway:
   schema problem: some proxy or client rejected your `If-Match`. Treat it exactly
   like a version conflict — re-read, show both versions, ask, then re-attempt with
   the fresh `version`. Do not "fix the fields"; nothing is wrong with them.
-- A malformed `If-Match` (text instead of a number) is **silently ignored** by the API
-  and the write goes through as unconditional last-write-wins, answering 200. There is
-  no error to catch, so never send a guessed or templated value: always take the
-  `version` from the entity you just read.
+- A malformed `If-Match` (text instead of a number) is **not** ignored: the API answers
+  `400` and the write does not happen at all. Never send a guessed or templated value:
+  always take the `version` from the entity you just read.
 - `If-Match` only protects recipe and plan writes. Plan **items** have no `version`
   column, so `update_meal_plan_item` / `remove_meal_plan_item` are last-write-wins
   and cannot conflict this way. Read the plan immediately before moving or removing

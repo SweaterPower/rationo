@@ -444,6 +444,7 @@ describe('write error mapping', () => {
         body: {
           success: false,
           error: 'That slot already has a meal. Remove it first, or move it.',
+          details: { reason: 'cell_occupied' },
         },
       },
     ]);
@@ -462,7 +463,7 @@ describe('write error mapping', () => {
     expect(result.isError).toBe(true);
     expect(resultText(result)).toMatchObject({
       ok: false,
-      error: { code: 'conflict', status: 409 },
+      error: { code: 'conflict', status: 409, details: { reason: 'cell_occupied' } },
     });
   });
 
@@ -476,6 +477,7 @@ describe('write error mapping', () => {
           message: 'Entity was modified since you read it.',
           current: { id: RECIPE_ID, version: 7 },
           your_version: 5,
+          details: { reason: 'version_conflict' },
         },
       },
     ]);
@@ -491,7 +493,7 @@ describe('write error mapping', () => {
       error: {
         code: 'conflict',
         status: 409,
-        details: { current: { version: 7 }, your_version: 5 },
+        details: { reason: 'version_conflict', current: { version: 7 }, your_version: 5 },
       },
     });
   });

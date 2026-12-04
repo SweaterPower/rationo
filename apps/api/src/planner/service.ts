@@ -32,7 +32,9 @@ export function mapCellConstraintError(err: unknown): unknown {
   if (code !== '23505') return err;
   const constraint = error?.constraint_name ?? cause?.constraint_name;
   if (constraint && constraint !== CELL_UNIQUE_CONSTRAINT) return err;
-  return new PlannerError('That slot already has a meal. Remove it first, or move it.', 409);
+  return new PlannerError('That slot already has a meal. Remove it first, or move it.', 409, {
+    reason: 'cell_occupied',
+  });
 }
 
 export interface RecipeInput {
@@ -61,6 +63,8 @@ export class PlannerError extends Error {
   constructor(
     message: string,
     readonly status: number = 400,
+    /** Machine-readable tags merged into the error body as `details` (contract §12). */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'PlannerError';
@@ -190,7 +194,9 @@ export class PlannerService {
       .limit(1);
 
     if (used) {
-      throw new PlannerError('Recipe is used in a meal plan. Remove it from plans first.', 409);
+      throw new PlannerError('Recipe is used in a meal plan. Remove it from plans first.', 409, {
+        reason: 'entity_in_use',
+      });
     }
 
     const [row] = await db
@@ -445,7 +451,9 @@ export class PlannerService {
       )
       .limit(1);
     if (existing && existing.id !== exceptItemId) {
-      throw new PlannerError('That slot already has a meal. Remove it first, or move it.', 409);
+      throw new PlannerError('That slot already has a meal. Remove it first, or move it.', 409, {
+        reason: 'cell_occupied',
+      });
     }
   }
 

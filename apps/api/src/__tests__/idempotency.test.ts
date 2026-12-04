@@ -97,6 +97,25 @@ describe('idempotency middleware', () => {
     expect(handlerCalls).toBe(2);
   });
 
+  it('tags the in-flight conflict with details.reason key_in_flight', async () => {
+    // No cached response yet, but the key is already claimed (NX loses).
+    redisMock.get.mockResolvedValue(null);
+    redisMock.set.mockResolvedValue(null);
+
+    const res = await app.request('/api/things', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': 'inflight-1' },
+    });
+
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as any;
+    // Legacy body untouched, machine-readable tag added (R-C2).
+    expect(body.success).toBe(false);
+    expect(body.error).toBe('A request with this Idempotency-Key is already in progress.');
+    expect(body.details).toEqual({ reason: 'key_in_flight' });
+    expect(handlerCalls).toBe(0);
+  });
+
   it('passes the request through when Redis is down', async () => {
     redisMock.get.mockRejectedValue(new Error('connect ECONNREFUSED'));
     redisMock.set.mockRejectedValue(new Error('connect ECONNREFUSED'));

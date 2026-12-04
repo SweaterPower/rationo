@@ -78,6 +78,8 @@ interface ErrorEnvelope {
   existing?: unknown;
   retry_after_seconds?: unknown;
   issues?: unknown;
+  /** Machine-readable tags (e.g. `details.reason`) that must reach the agent. */
+  details?: unknown;
 }
 
 /** One field-level validation problem, flattened for the agent. */
@@ -130,6 +132,15 @@ function toApiError(status: number, body: unknown, retryAfter?: string | null): 
   if (status >= 500) code = 'internal_error';
 
   const detailParts: Record<string, unknown> = {};
+  // Machine-readable `details` from the API body (e.g. `reason: cell_occupied`)
+  // travels to the agent unchanged; known keys above win on collision.
+  if (
+    envelope.details &&
+    typeof envelope.details === 'object' &&
+    !Array.isArray(envelope.details)
+  ) {
+    Object.assign(detailParts, envelope.details);
+  }
   if (envelope.current !== undefined) detailParts.current = envelope.current;
   if (envelope.your_version !== undefined) detailParts.your_version = envelope.your_version;
   if (envelope.existing !== undefined) detailParts.existing = envelope.existing;

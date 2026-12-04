@@ -29,13 +29,13 @@ The MCP server validates your tool arguments with Zod. If it rejects your call w
 
 ## 5. Never overwrite on conflict
 
-The same `conflict` code covers four situations, distinguished by `details` and, when
-there is none, by the message — full playbook in `errors.md` §2:
+The same `conflict` code covers four situations, distinguished by the machine-readable
+`details.reason` tag — full playbook in `errors.md` §2:
 
-- **Version conflict (409):** `details.current` and `details.your_version` are set. Show both versions. Ask the user which to keep. Then either re-read and re-attempt with the fresh `version`, or let the user resolve manually.
-- **Cell already taken (409):** show what is already in that (date, slot), ask whether to move it, remove it, or plan something else.
-- **Entity still in use (409):** deleting a recipe used by a live plan. List those plans, remove the item from them first, then retry the delete with a fresh preview.
-- **Key still in flight (409):** "…already in progress" after retrying a mutation. Your first attempt has not finished; wait ~30 s and retry with the **same** `idempotencyKey`. This one is the exception to the rule below — repeating it unchanged is correct.
+- **Version conflict (409):** `details.reason: version_conflict`, with `details.current` and `details.your_version` set. Show both versions. Ask the user which to keep. Then either re-read and re-attempt with the fresh `version`, or let the user resolve manually.
+- **Cell already taken (409):** `details.reason: cell_occupied`. Show what is already in that (date, slot), ask whether to move it, remove it, or plan something else.
+- **Entity still in use (409):** `details.reason: entity_in_use`. Deleting a recipe used by a live plan. List those plans, remove the item from them first, then retry the delete with a fresh preview.
+- **Key still in flight (409):** `details.reason: key_in_flight`. "…already in progress" after retrying a mutation. Your first attempt has not finished; wait ~30 s and retry with the **same** `idempotencyKey`. This one is the exception to the rule below — repeating it unchanged is correct.
 
 Never silently re-submit a failed mutation hoping it will work this time. (A same-key
 retry that waits out the in-flight lock is not "hoping": it is the retry the protocol

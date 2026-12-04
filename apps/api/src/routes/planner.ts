@@ -38,12 +38,23 @@ async function run<T>(fn: () => Promise<T>): Promise<T> {
             message: err.message,
             current: err.current,
             your_version: err.yourVersion,
+            // Machine-readable tag: clients branch on this, never on the message.
+            details: { reason: 'version_conflict' },
           },
           { status: 409 },
         ),
       });
     }
     if (err instanceof PlannerError) {
+      if (err.details) {
+        // Keep the legacy `error: <message>` shape and add `details` beside it.
+        throw new HTTPException(err.status as 400 | 404 | 409, {
+          res: Response.json(
+            { success: false, error: err.message, details: err.details },
+            { status: err.status },
+          ),
+        });
+      }
       throw new HTTPException(err.status as 400 | 404 | 409, { message: err.message });
     }
     throw err;

@@ -65,7 +65,11 @@ export function idempotency() {
       const claimed = await redis.set(lockKey, '1', 'EX', LOCK_TTL_SECONDS, 'NX');
       if (claimed !== 'OK') {
         return c.json(
-          { success: false, error: 'A request with this Idempotency-Key is already in progress.' },
+          {
+            success: false,
+            error: 'A request with this Idempotency-Key is already in progress.',
+            details: { reason: 'key_in_flight' },
+          },
           409,
         );
       }

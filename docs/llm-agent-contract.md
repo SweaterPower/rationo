@@ -64,9 +64,11 @@ Every mutable entity has a `version` integer column. Mutations require the clien
     "error": "version_conflict",
     "message": "Entity was modified since you read it.",
     "current": { "id": "...", "version": 7, "updated_at": "..." },
-    "your_version": 5
+    "your_version": 5,
+    "details": { "reason": "version_conflict" }
   }
   ```
+- `details.reason` is the stable, machine-readable tag for this conflict (see §12); the message text is for humans and may be reworded.
 - The agent MUST show both versions to the user and ask which one to keep. It MUST NOT silently overwrite.
 
 **Bulk endpoints:** the entire batch is rejected atomically on any version conflict, with the same 409 + the offending entity identifier. Partial success is never silent.
@@ -210,6 +212,19 @@ This rule is simple, predictable, and works. CRDTs are out of scope.
 | 422 | Bulk validation failed (per-item) | Show per-item errors by index |
 | 429 | Rate limited | See §9 |
 | 500 / 502 / 503 | Server error | One retry with backoff, then tell user |
+
+Every `409` from the planner surface carries a machine-readable tag in `details.reason`:
+
+| `details.reason` | Situation | See |
+|---|---|---|
+| `version_conflict` | Optimistic-concurrency loss (plus `current` / `your_version`) | §4 |
+| `cell_occupied` | The (date, slot) cell already holds a live meal | — |
+| `entity_in_use` | Deleting a recipe that a live plan item still references | — |
+| `key_in_flight` | An earlier request with the same `Idempotency-Key` has not finished | §6 |
+
+The field is additive (§13): older clients keep working unchanged. Agents MUST branch on
+`details.reason`, never on the English message text — the text is for humans and may be
+reworded without a version bump.
 
 The agent MUST NOT retry 4xx errors except 429. 4xx means "your request is wrong, fix it"; retrying makes it worse.
 
