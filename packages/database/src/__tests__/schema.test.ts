@@ -11,10 +11,11 @@ describe('@rationo/database schema', () => {
     expect(mod.nutritionCache).toBeDefined();
     expect(mod.recipeCache).toBeDefined();
     expect(mod.shoppingListItems).toBeDefined();
+    expect(mod.entityChanges).toBeDefined();
     const tableNames = Object.keys(mod).filter(
       (k) => k !== 'getDb' && k !== 'closeDb' && k !== 'runMigration',
     );
-    expect(tableNames).toHaveLength(8);
+    expect(tableNames).toHaveLength(9);
   });
 
   it('recipes table is owned by a user', async () => {
