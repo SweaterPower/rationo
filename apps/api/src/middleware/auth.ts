@@ -14,8 +14,12 @@ import { verifyAgentToken } from './agent-token.js';
  * Production rejects `X-User-Id` outright and requires `AUTH_SECRET` to verify
  * bearers (fail closed when it is missing). Error messages are generic — the
  * token value is never logged or echoed.
+ *
+ * The resolved actor identity is exposed as the `actor` variable (`agent:<id>`
+ * for bearer callers, `user` for the dev header) so the audit trail can record
+ * *who* performed a mutation, not just on whose behalf (contract §8).
  */
-export const authMiddleware = createMiddleware<{ Variables: { userId: string } }>(
+export const authMiddleware = createMiddleware<{ Variables: { userId: string; actor: string } }>(
   async (c, next) => {
     const isProduction = process.env.NODE_ENV === 'production';
     const secret = process.env.AUTH_SECRET;
@@ -38,6 +42,7 @@ export const authMiddleware = createMiddleware<{ Variables: { userId: string } }
         throw new HTTPException(401, { message: 'Invalid or expired token' });
       }
       c.set('userId', claims.userId);
+      c.set('actor', claims.agentId);
       await next();
       return;
     }
@@ -52,6 +57,7 @@ export const authMiddleware = createMiddleware<{ Variables: { userId: string } }
       throw new HTTPException(401, { message: 'Missing X-User-Id header (dev mode)' });
     }
     c.set('userId', userId);
+    c.set('actor', 'user');
     await next();
   },
 );

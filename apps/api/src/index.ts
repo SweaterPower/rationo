@@ -6,6 +6,7 @@ import { authMiddleware } from './middleware/auth.js';
 import { provisionUserMiddleware } from './middleware/provision-user.js';
 import { rateLimit } from './middleware/rate-limit.js';
 import { idempotency } from './middleware/idempotency.js';
+import { auditTrail } from './middleware/audit.js';
 import { errorHandler } from './middleware/error.js';
 import { connectRedis } from './utils/cache.js';
 import { startValidationWorker } from './services/validation-queue.js';
@@ -46,6 +47,11 @@ app.use('/api/planner/*', rateLimit({ windowMs: 60_000, max: 120, keyPrefix: 'pl
 
 // Idempotent retries for mutating planner calls when a key is supplied.
 app.use('/api/planner/*', idempotency());
+
+// Audit trail: one `entity_changes` row per planner mutation (contract §8).
+// Runs after idempotency so a replayed request — which mutates nothing — is
+// not audited twice.
+app.use('/api/planner/*', auditTrail());
 
 // API routes
 app.route('/api/profile', profileRoutes);

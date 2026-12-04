@@ -188,3 +188,25 @@ export const recipeCache = pgTable('recipe_cache', {
   expiresAt: timestamp('expires_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+// ── Entity Changes (audit trail) ───────────────────────────────────────────
+// One row per planner mutation, written by an API middleware (not a DB
+// trigger) so the actor context is preserved (docs/llm-agent-contract.md §8).
+// `before` is NULL for creates, `after` is NULL for deletes.
+export const entityChanges = pgTable(
+  'entity_changes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    entityType: varchar('entity_type', { length: 50 }).notNull(),
+    entityId: uuid('entity_id').notNull(),
+    action: varchar('action', { length: 20 }).notNull(),
+    actor: varchar('actor', { length: 100 }).notNull(),
+    before: jsonb('before'),
+    after: jsonb('after'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    entityIdx: index('idx_entity_changes_entity').on(table.entityType, table.entityId),
+  }),
+);
