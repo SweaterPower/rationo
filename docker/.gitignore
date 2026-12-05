@@ -1,0 +1,5 @@
+# The real production env file lives next to this one and must never be
+# committed: it holds POSTGRES_PASSWORD and AUTH_SECRET.
+.env.prod
+.env.*
+!.env.prod.example

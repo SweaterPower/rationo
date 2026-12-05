@@ -1,0 +1,123 @@
+# syntax=docker/dockerfile:1
+#
+# Production image for Rationo.
+#
+# Used only by docker/docker-compose.prod.yml. The dev image (docker/Dockerfile)
+# is untouched: it mounts the repo and runs `tsx watch` / `next dev`, while this
+# one compiles everything up front and ships only the built artefacts — no bind
+# mounts, no watchers, no source tree at runtime.
+#
+# Targets:
+#   api — compiled Hono server (`node apps/api/dist/index.js`)
+#   web — Next.js standalone server (`node apps/web/server.js`; `output:
+#         'standalone'` is already set in apps/web/next.config.js)
+#
+# Build:
+#   docker build -f docker/Dockerfile.prod --target api -t rationo-api .
+#   docker build -f docker/Dockerfile.prod --target web -t rationo-web .
+#
+# Sources are copied file-by-file (never `COPY apps/api apps/api`) so the host's
+# node_modules and .next never leak into the image: there is no .dockerignore at
+# the repo root, and a host-built node_modules is the wrong platform (glibc, not
+# musl) for this alpine image.
+
+# ── Dependencies (full install, needed to compile) ───────────────────────
+FROM node:22-alpine AS deps
+WORKDIR /app
+
+# Only manifests first, so the npm layer survives source edits.
+COPY package.json package-lock.json turbo.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/shared/package.json packages/shared/
+COPY packages/database/package.json packages/database/
+COPY packages/mcp/package.json packages/mcp/
+# NOTE: a `packages/*/package.json` wildcard cannot replace these lines — Docker
+# COPY flattens multi-source globs to the destination basename. Keep one line
+# per workspace package.
+RUN npm ci --include-workspace-root
+
+# ── Build ────────────────────────────────────────────────────────────────
+FROM deps AS build
+WORKDIR /app
+
+COPY tsconfig.json ./
+COPY packages/shared/tsconfig.json packages/shared/
+COPY packages/shared/src packages/shared/src
+COPY packages/database/tsconfig.json packages/database/
+COPY packages/database/src packages/database/src
+COPY apps/api/tsconfig.json apps/api/
+COPY apps/api/src apps/api/src
+COPY apps/web/tsconfig.json apps/web/
+COPY apps/web/next.config.js apps/web/
+COPY apps/web/postcss.config.cjs apps/web/
+COPY apps/web/next-env.d.ts apps/web/
+COPY apps/web/src apps/web/src
+
+# NEXT_PUBLIC_* is inlined into the client bundle at build time, so it has to be
+# known here — setting it only at runtime would leave the browser calling
+# http://localhost:3001 from a remote machine.
+ARG NEXT_PUBLIC_API_URL=http://localhost:3001/api
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+
+# @rationo/shared and @rationo/database deliberately have no `build` script
+# (their `main` points at src/*.ts so `tsx` and vitest run them directly), which
+# also means turbo's `^build` cannot produce them. Compile them here, then let
+# turbo build the API (tsc) and the web app (next build).
+RUN npx tsc -p packages/shared/tsconfig.json \
+ && npx tsc -p packages/database/tsconfig.json \
+ && npx turbo run build --filter=@rationo/api --filter=@rationo/web
+
+# Point the workspace manifests at the compiled output *inside the image only*.
+# The repo keeps `main: ./src/index.ts`; plain node cannot load TypeScript, so
+# without this the compiled API would fail on `import '@rationo/database'`.
+RUN node -e "const fs=require('fs');for(const p of ['packages/shared','packages/database']){const f=p+'/package.json';const j=JSON.parse(fs.readFileSync(f,'utf8'));j.main='./dist/index.js';j.types='./dist/index.d.ts';fs.writeFileSync(f,JSON.stringify(j,null,2)+'\n');}"
+
+# ── API runtime ──────────────────────────────────────────────────────────
+FROM node:22-alpine AS api
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/shared/package.json packages/shared/
+COPY packages/database/package.json packages/database/
+COPY packages/mcp/package.json packages/mcp/
+# Only the API's own workspaces: installing `@rationo/web` would drag Next.js
+# and React into an image that never renders a page (~500 MB of dead weight).
+# `--ignore-scripts`: the root `prepare` hook runs husky, a devDependency that
+# is absent here; no production dependency in this tree needs an install script.
+RUN npm ci --omit=dev --ignore-scripts \
+      --workspace=@rationo/api \
+      --workspace=@rationo/database \
+      --workspace=@rationo/shared \
+      --include-workspace-root
+
+# Compiled workspace packages, the migration SQL the API applies on boot
+# (`runMigration()` resolves ../drizzle relative to dist/migrate.js), and the
+# server itself.
+COPY --from=build /app/packages/shared/package.json packages/shared/package.json
+COPY --from=build /app/packages/database/package.json packages/database/package.json
+COPY --from=build /app/packages/shared/dist packages/shared/dist
+COPY --from=build /app/packages/database/dist packages/database/dist
+COPY packages/database/drizzle packages/database/drizzle
+COPY --from=build /app/apps/api/dist apps/api/dist
+
+EXPOSE 3001
+CMD ["node", "apps/api/dist/index.js"]
+
+# ── Web runtime (Next.js standalone) ─────────────────────────────────────
+FROM node:22-alpine AS web
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
+
+# `standalone` already contains the trimmed node_modules and the server entry
+# point; static assets are not traced by Next and have to be copied next to it.
+COPY --from=build /app/apps/web/.next/standalone ./
+COPY --from=build /app/apps/web/.next/static ./apps/web/.next/static
+
+EXPOSE 3000
+CMD ["node", "apps/web/server.js"]

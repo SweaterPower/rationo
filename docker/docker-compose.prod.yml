@@ -1,0 +1,150 @@
+# Rationo production stack.
+#
+# Separate from docker/docker-compose.yml on purpose: the dev file mounts the
+# repo as a volume and runs watchers, this one builds images from
+# docker/Dockerfile.prod and runs the compiled artefacts only.
+#
+# Requirements (see docker/.env.prod.example):
+#   POSTGRES_PASSWORD, AUTH_SECRET — deliberately empty by default. Nothing is
+#   baked in, so `config` renders without secrets, and both services fail closed
+#   at boot: postgres refuses to initialise without a superuser password and the
+#   API exits with a FATAL when AUTH_SECRET is missing in production. A stack
+#   started without them dies loudly instead of running on a known password.
+#
+# Usage (the env file lives in docker/ — that path is git-ignored, a root
+# `.env.prod` is not and would leak the password):
+#   cp docker/.env.prod.example docker/.env.prod && $EDITOR docker/.env.prod
+#   docker compose -f docker/docker-compose.prod.yml --env-file docker/.env.prod config
+#   docker compose -f docker/docker-compose.prod.yml --env-file docker/.env.prod up -d --build
+#   docker compose -f docker/docker-compose.prod.yml --env-file docker/.env.prod logs -f api
+#
+# Invariants of this file (no published DB ports, no bind mounts, healthchecks,
+# restart policies, built images) are checked by:
+#   node docker/verify-prod-compose.mjs
+#
+# Only the API and the web server publish ports. Postgres and Redis are
+# reachable on the compose network and nowhere else — no `ports:` on either.
+
+# Explicit project name: without it compose derives one from the directory
+# ("docker") and a running dev stack with the same name would be adopted —
+# `up` would then recreate the dev containers instead of starting prod ones.
+name: rationo-prod
+
+services:
+  # ── PostgreSQL ────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rationo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: rationo
+    # No `ports:` — the database must not be reachable from the host.
+    expose:
+      - '5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U rationo -d rationo']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  # ── Redis (cache + validation queue) ─────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--save', '60', '1', '--appendonly', 'no']
+    # No `ports:` — same reasoning as postgres.
+    expose:
+      - '6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # ── API (Hono.js, compiled) ───────────────────────────────────────────
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.prod
+      target: api
+    image: rationo-api:prod
+    ports:
+      - '${API_PORT:-3001}:3001'
+    environment:
+      NODE_ENV: production
+      PORT: '3001'
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Internal service names: the container never sees the host.
+      DATABASE_URL: postgres://rationo:${POSTGRES_PASSWORD:-}@postgres:5432/rationo
+      REDIS_URL: redis://redis:6379
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      # Optional third-party keys — empty means the feature degrades, not fails.
+      SPOONACULAR_API_KEY: ${SPOONACULAR_API_KEY:-}
+      THEMEALDB_API_KEY: ${THEMEALDB_API_KEY:-}
+      USDA_FDC_API_KEY: ${USDA_FDC_API_KEY:-}
+      EDAMAM_APP_ID: ${EDAMAM_APP_ID:-}
+      EDAMAM_APP_KEY: ${EDAMAM_APP_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # tini as PID 1: node as PID 1 ignores SIGTERM (no handler), so
+    # `docker stop` would wait out the 10 s grace period and then SIGKILL.
+    init: true
+    # Refuse to boot without a signing secret. The API would otherwise start,
+    # answer /api/health and 500 every authenticated request (production auth
+    # needs AUTH_SECRET) — a stack that looks healthy while being unusable.
+    command:
+      [
+        'sh',
+        '-c',
+        'test -n "$$AUTH_SECRET" || { echo "FATAL: AUTH_SECRET is empty — refusing to start"; exit 1; }; exec node apps/api/dist/index.js',
+      ]
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3001/api/health || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ── Web (Next.js standalone server) ───────────────────────────────────
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.prod
+      target: web
+      args:
+        # Baked into the client bundle at build time — set it to the public URL
+        # of the API, not to the compose-internal one.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001/api}
+    image: rationo-web:prod
+    ports:
+      - '${WEB_PORT:-3000}:3000'
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: '0.0.0.0'
+    depends_on:
+      api:
+        condition: service_healthy
+    init: true
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/ || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
