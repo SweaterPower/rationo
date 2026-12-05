@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { rateLimit, resetRateLimits } from '../middleware/rate-limit';
+import { rateLimit, resetRateLimits, rateLimitEntryCount } from '../middleware/rate-limit';
 
 /**
  * In-memory fallback mode (NODE_ENV=test keeps the middleware off any real
@@ -79,5 +79,74 @@ describe('rateLimit middleware (in-memory sliding window)', () => {
     expect(fifth.status).toBe(200);
     expect(fifth.headers.get('X-RateLimit-Remaining')).toBe('0');
     expect((await app.request('/api/limited')).status).toBe(429);
+  });
+
+  /**
+   * The map sweep runs only past 5000 tracked keys (pruneFallback). These two
+   * tests reproduce the review bug: the old sweep compared hit timestamps —
+   * always in the past — against `now` and wiped the whole map, so every
+   * crossing of the 5000 threshold silently switched the limits off.
+   */
+  describe('fallback map sweep', () => {
+    const FILLERS = 4999;
+
+    it('does not reset an active window when the map crosses the sweep threshold', async () => {
+      const fillers = buildApp(1, 'sweep-fill'); // 60s windows
+      const victim = buildApp(1, 'sweep-victim');
+
+      for (let i = 0; i < FILLERS; i++) {
+        const res = await fillers.request('/api/limited', {
+          headers: { 'X-User-Id': `filler-${i}` },
+        });
+        expect(res.status).toBe(200);
+      }
+      // Victim spends its single request — the window is now full.
+      expect((await victim.request('/api/limited')).status).toBe(200);
+      expect(rateLimitEntryCount()).toBe(FILLERS + 1);
+
+      // The next new key crosses 5000 and triggers the sweep. Nothing has
+      // expired yet (60s windows), so nothing may be dropped.
+      expect(
+        (
+          await fillers.request('/api/limited', {
+            headers: { 'X-User-Id': 'crossing' },
+          })
+        ).status,
+      ).toBe(200);
+      expect(rateLimitEntryCount()).toBe(FILLERS + 2);
+
+      // The victim's window survived the sweep: still 429, not a fresh 200.
+      const blocked = await victim.request('/api/limited');
+      expect(blocked.status).toBe(429);
+      expect(blocked.headers.get('X-RateLimit-Limit')).toBe('1');
+      expect(blocked.headers.get('Retry-After')).toBeTruthy();
+    });
+
+    it('drops fully expired keys but keeps the active user\u2019s window', async () => {
+      const shortLived = buildApp(1, 'sweep-short', 100); // 100ms windows
+      const victim = buildApp(1, 'sweep-keep', 60_000); // 60s window
+
+      for (let i = 0; i < FILLERS; i++) {
+        await shortLived.request('/api/limited', {
+          headers: { 'X-User-Id': `gone-${i}` },
+        });
+      }
+      expect((await victim.request('/api/limited')).status).toBe(200);
+
+      // Let every filler window expire; the victim's is still live.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(
+        (
+          await shortLived.request('/api/limited', {
+            headers: { 'X-User-Id': 'trigger' },
+          })
+        ).status,
+      ).toBe(200);
+
+      // Sweep ran: expired filler keys are gone, the live window is tracked.
+      expect(rateLimitEntryCount()).toBeLessThan(10);
+      const blocked = await victim.request('/api/limited');
+      expect(blocked.status).toBe(429);
+    });
   });
 });

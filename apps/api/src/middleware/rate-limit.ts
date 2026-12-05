@@ -52,8 +52,16 @@ local retryAt = tonumber(expiring[#expiring]) + window
 return {max + 1, retryAt - now}
 `;
 
-/** In-memory sliding window: recent hit timestamps per key (Redis-down fallback). */
-const fallbackHits = new Map<string, number[]>();
+/** In-memory sliding window state for one key (Redis-down fallback). */
+interface FallbackWindow {
+  /** Timestamps of recent allowed requests, oldest first. */
+  hits: number[];
+  /** When the newest hit leaves the window — the key can be dropped after it. */
+  expiresAt: number;
+}
+
+/** In-memory sliding windows per key (Redis-down fallback). */
+const fallbackHits = new Map<string, FallbackWindow>();
 
 interface LimitCheck {
   /** Requests inside the window including this one; `max + 1` marks a rejection. */
@@ -62,24 +70,31 @@ interface LimitCheck {
   retryAfterMs: number;
 }
 
-/** Drop stale hit lists when the map grows large (lazy sweep). */
+/**
+ * Drop fully expired windows when the map grows large (lazy sweep).
+ * A key is expired only when its newest hit has left the window
+ * (`expiresAt <= now`) — timestamps of live hits are always in the past, so
+ * comparing them against `now` would wipe active windows and silently switch
+ * the limits off.
+ */
 function pruneFallback(now: number): void {
   if (fallbackHits.size < 5000) return;
-  for (const [key, hits] of fallbackHits) {
-    if (hits.every((t) => t <= now)) fallbackHits.delete(key);
+  for (const [key, window] of fallbackHits) {
+    if (window.expiresAt <= now) fallbackHits.delete(key);
   }
 }
 
 /** In-process sliding window — used when Redis is unavailable. */
 function checkFallback(key: string, windowMs: number, max: number, now: number): LimitCheck {
   pruneFallback(now);
-  const hits = (fallbackHits.get(key) ?? []).filter((t) => t > now - windowMs);
+  const hits = (fallbackHits.get(key)?.hits ?? []).filter((t) => t > now - windowMs);
+  const newest = hits[hits.length - 1] ?? now;
   if (hits.length < max) {
     hits.push(now);
-    fallbackHits.set(key, hits);
+    fallbackHits.set(key, { hits, expiresAt: now + windowMs });
     return { count: hits.length, retryAfterMs: 0 };
   }
-  fallbackHits.set(key, hits);
+  fallbackHits.set(key, { hits, expiresAt: newest + windowMs });
   // Enough hits must expire before the next request fits under the limit.
   // max + 1 marks "this request is rejected" to the caller.
   const needed = hits.length - max + 1;
@@ -159,4 +174,9 @@ export function rateLimit({ windowMs, max, keyPrefix = '' }: RateLimitOptions) {
 /** Test helper — clears all in-memory rate-limit history. */
 export function resetRateLimits(): void {
   fallbackHits.clear();
+}
+
+/** Test helper — how many in-memory windows are currently tracked. */
+export function rateLimitEntryCount(): number {
+  return fallbackHits.size;
 }
