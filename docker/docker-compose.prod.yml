@@ -11,6 +11,13 @@
 #   API exits with a FATAL when AUTH_SECRET is missing in production. A stack
 #   started without them dies loudly instead of running on a known password.
 #
+# The API builds its `DATABASE_URL` from POSTGRES_* inside the container
+# (docker/build-database-url.mjs) so the password is percent-encoded: a raw
+# `openssl rand -base64 24` password contains `/` about one time in three, and
+# `postgres.js` parses the URL with `new URL()` — an unencoded `/` makes every
+# data route 500 while /api/health still answers 200. Setting DATABASE_URL
+# explicitly is still possible: it then wins, as-is (already encoded).
+#
 # Usage (the env file lives in docker/ — that path is git-ignored, a root
 # `.env.prod` is not and would leak the password):
 #   cp docker/.env.prod.example docker/.env.prod && $EDITOR docker/.env.prod
@@ -81,8 +88,16 @@ services:
       NODE_ENV: production
       PORT: '3001'
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      # Internal service names: the container never sees the host.
-      DATABASE_URL: postgres://rationo:${POSTGRES_PASSWORD:-}@postgres:5432/rationo
+      # Internal service names: the container never sees the host. DATABASE_URL
+      # is assembled from these parts by the entrypoint (percent-encoded), so
+      # nothing here has to survive URL escaping verbatim. A provided
+      # DATABASE_URL takes precedence and is used exactly as given.
+      DATABASE_URL: ${DATABASE_URL:-}
+      POSTGRES_USER: rationo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: rationo
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
       REDIS_URL: redis://redis:6379
       AUTH_SECRET: ${AUTH_SECRET:-}
       # Optional third-party keys — empty means the feature degrades, not fails.
@@ -99,17 +114,17 @@ services:
     # tini as PID 1: node as PID 1 ignores SIGTERM (no handler), so
     # `docker stop` would wait out the 10 s grace period and then SIGKILL.
     init: true
-    # Refuse to boot without a signing secret. The API would otherwise start,
-    # answer /api/health and 500 every authenticated request (production auth
-    # needs AUTH_SECRET) — a stack that looks healthy while being unusable.
-    command:
-      [
-        'sh',
-        '-c',
-        'test -n "$$AUTH_SECRET" || { echo "FATAL: AUTH_SECRET is empty — refusing to start"; exit 1; }; exec node apps/api/dist/index.js',
-      ]
+    # Refuse to boot without a signing secret or with an unparseable database
+    # URL. The API would otherwise start, answer /api/health and 500 every
+    # authenticated (or every data) request — a stack that looks healthy while
+    # being unusable.
+    entrypoint: ['sh', '/app/docker/api-entrypoint.sh']
+    command: ['node', 'apps/api/dist/index.js']
     healthcheck:
-      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3001/api/health || exit 1']
+      # Not just /api/health: that endpoint does not touch Postgres, so it stays
+      # green on a stack whose migrations never applied. This reads one row from
+      # a real table, i.e. "healthy" means "the database is reachable".
+      test: ['CMD', 'node', '/app/docker/healthcheck-api.mjs']
       interval: 15s
       timeout: 5s
       retries: 5

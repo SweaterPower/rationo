@@ -18,6 +18,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildDatabaseUrl, databaseUrlFromEnv } from './build-database-url.mjs';
 
 const dockerDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(dockerDir, '..');
@@ -39,13 +40,19 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-/** Renders the prod compose file the way the accept criterion does. */
-function renderProdConfig() {
+/**
+ * Renders the prod compose file the way the accept criterion does.
+ *
+ * `envBody` lets one check render with a hostile password — the point of the
+ * regression this script missed before: `config` is happy with any string,
+ * and only the runtime disagrees.
+ */
+function renderProdConfig(envBody = 'POSTGRES_PASSWORD=check-only\nAUTH_SECRET=check-only\n') {
   // Throwaway env file: secrets are required to be supplied, not baked in, so
   // the check must not depend on the developer's real .env.prod.
   const dir = mkdtempSync(join(tmpdir(), 'rationo-prod-'));
   const envFile = join(dir, '.env.prod');
-  writeFileSync(envFile, 'POSTGRES_PASSWORD=check-only\nAUTH_SECRET=check-only\n');
+  writeFileSync(envFile, envBody);
   try {
     const out = execFileSync(
       'docker',
@@ -172,14 +179,121 @@ check('secrets are supplied, not baked in', () => {
   );
 });
 
-check('api refuses to boot without AUTH_SECRET', () => {
-  const command = [services.api?.command ?? []].flat().join(' ');
+check('api refuses to boot without AUTH_SECRET or with an unparseable DATABASE_URL', () => {
+  const entrypoint = [services.api?.entrypoint ?? []].flat().join(' ');
   assert(
-    command.includes('AUTH_SECRET'),
-    'api command has no AUTH_SECRET guard — the container would answer /api/health ' +
-      'while 500-ing every authenticated request',
+    entrypoint.includes('api-entrypoint.sh'),
+    'api has no entrypoint — nothing would stop it from booting without AUTH_SECRET',
   );
-  assert(command.includes('exit 1'), 'the AUTH_SECRET guard must fail the container');
+  const script = readFileSync(join(dockerDir, 'api-entrypoint.sh'), 'utf8');
+  assert(
+    /AUTH_SECRET/.test(script) && /exit 1/.test(script),
+    'api-entrypoint.sh must fail the container when AUTH_SECRET is empty',
+  );
+  assert(
+    /new URL\(/.test(script),
+    'api-entrypoint.sh must reject a DATABASE_URL that new URL() cannot parse',
+  );
+  assert(
+    /build-database-url\.mjs/.test(script),
+    'api-entrypoint.sh must assemble DATABASE_URL with percent-encoding',
+  );
+});
+
+// The regression that got this file returned once: `config` renders fine, and
+// the container then dies on `new URL()` because the password had a `/` in it.
+// `openssl rand -base64 24` produces `/` ~1 time in 3, so this was the normal
+// path, not an edge case.
+check('a password with / + @ : still yields a DATABASE_URL that parses', () => {
+  const env = services.api?.environment ?? {};
+  assert(
+    'POSTGRES_PASSWORD' in env,
+    'api does not receive POSTGRES_PASSWORD — the URL cannot be built from parts',
+  );
+  assert(
+    'POSTGRES_HOST' in env && 'POSTGRES_PORT' in env && 'POSTGRES_DB' in env,
+    'api is missing POSTGRES_HOST/PORT/DB, so the URL would have hardcoded defaults',
+  );
+  // Rendered default is empty on purpose (see .env.prod.example): the built URL
+  // then carries an empty password and postgres refuses to initialise.
+  assert(
+    String(env.DATABASE_URL ?? '') === '',
+    `api ships a DATABASE_URL of "${env.DATABASE_URL}" — it must be assembled at boot`,
+  );
+
+  const hostile = [
+    'aB3/xY9+zz=', // base64 alphabet: what `openssl rand -base64 24` emits
+    'p@ss:w/rd#1?2',
+    'plain-hex-0123456789abcdef',
+  ];
+  for (const password of hostile) {
+    const url = buildDatabaseUrl({ POSTGRES_PASSWORD: password });
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error(`password ${JSON.stringify(password)} produced an unparseable URL: ${url}`);
+    }
+    const roundTrip = decodeURIComponent(parsed.password);
+    assert(
+      roundTrip === password,
+      `password ${JSON.stringify(password)} round-trips to ${JSON.stringify(roundTrip)}`,
+    );
+    assert(
+      !/(^postgres:\/\/[^/]*@[^/]*$)/.test(url) || parsed.host === 'postgres:5432',
+      'host drifted',
+    );
+  }
+
+  // Same thing end to end: render the real config with a password that contains
+  // the characters base64 emits, then build the URL from the env the container
+  // will actually see.
+  const base64ish = 'Zm9v/YmFy+9x';
+  const rendered = renderProdConfig(`POSTGRES_PASSWORD=${base64ish}\nAUTH_SECRET=check-only\n`);
+  const liveEnv = rendered.services?.api?.environment ?? {};
+  assert(
+    liveEnv.POSTGRES_PASSWORD === base64ish,
+    `compose did not pass the password through: got ${JSON.stringify(liveEnv.POSTGRES_PASSWORD)}`,
+  );
+  let liveParsed;
+  try {
+    liveParsed = new URL(databaseUrlFromEnv(liveEnv));
+  } catch {
+    throw new Error(`rendered config yields an unparseable URL: ${databaseUrlFromEnv(liveEnv)}`);
+  }
+  assert(
+    decodeURIComponent(liveParsed.password) === base64ish,
+    'the password does not survive compose + URL building',
+  );
+  assert(liveParsed.host === 'postgres:5432', `unexpected host ${liveParsed.host}`);
+
+  // An explicitly supplied DATABASE_URL wins and is not re-encoded.
+  const explicit = 'postgres://u:p%2Fq@db:5432/rationo';
+  assert(
+    databaseUrlFromEnv({ DATABASE_URL: explicit }) === explicit,
+    'an explicit DATABASE_URL must be used verbatim',
+  );
+  assert(
+    databaseUrlFromEnv({ DATABASE_URL: '   ' }).startsWith('postgres://rationo:'),
+    'a blank DATABASE_URL must fall back to the POSTGRES_* parts',
+  );
+});
+
+check('api healthcheck actually reaches the database', () => {
+  const test = [services.api?.healthcheck?.test ?? []].flat().join(' ');
+  assert(
+    test.includes('healthcheck-api.mjs'),
+    `api healthcheck is "${test}" — /api/health alone stays green when migrations never ran`,
+  );
+  const script = readFileSync(join(dockerDir, 'healthcheck-api.mjs'), 'utf8');
+  assert(
+    /from users/i.test(script),
+    'healthcheck-api.mjs must read a real table, not only /api/health',
+  );
+  assert(
+    /api\/health/.test(script),
+    'healthcheck-api.mjs must still check that the HTTP server answers',
+  );
 });
 
 check('the stack has its own compose project name', () => {
