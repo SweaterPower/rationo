@@ -32,6 +32,8 @@ export interface PlannerPlan {
   endDate: string;
   status: string;
   itemCount?: number;
+  /** Set only on plans returned by `listDeletedPlans()`. */
+  deletedAt?: string | null;
 }
 
 export interface PlannerPlanItem {
@@ -89,6 +91,18 @@ class PlannerClient {
     return this.request<PlannerPlan[]>('GET', '/planner/plans');
   }
 
+  /** Soft-deleted plans, newest deletion first — the "Recently deleted" view. */
+  async listDeletedPlans(): Promise<ApiResult<PlannerPlan[]>> {
+    const res = await this.request<PlannerPlan[]>('GET', '/planner/plans?includeDeleted=1');
+    if (!res.success || !res.data) return res;
+    return {
+      success: true,
+      data: res.data
+        .filter((plan) => Boolean(plan.deletedAt))
+        .sort((a, b) => (b.deletedAt ?? '').localeCompare(a.deletedAt ?? '')),
+    };
+  }
+
   getPlan(id: string) {
     return this.request<PlannerPlanWithItems>('GET', `/planner/plans/${id}`);
   }
@@ -99,6 +113,11 @@ class PlannerClient {
 
   deletePlan(id: string) {
     return this.request<{ id: string }>('DELETE', `/planner/plans/${id}`);
+  }
+
+  /** Undo a soft delete. The API answers `{ id }` only, so re-read after it. */
+  restorePlan(id: string) {
+    return this.request<{ id: string }>('POST', `/planner/plans/${id}/restore`);
   }
 
   // ── Plan items ──

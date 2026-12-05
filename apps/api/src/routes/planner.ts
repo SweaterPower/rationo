@@ -121,8 +121,13 @@ router.delete('/recipes/:recipeId', async (c) => {
 
 // ── Meal plans ─────────────────────────────────────────────────────────────
 
+// `?includeDeleted=1` (or `true`) widens the list to soft-deleted plans, which
+// is what the "Recently deleted" view needs. Anything else — including a missing
+// parameter — keeps the default scope, so old clients are unaffected.
 router.get('/plans', async (c) => {
-  const rows = await planner.listPlans(userId(c));
+  const flag = (c.req.query('includeDeleted') ?? '').trim().toLowerCase();
+  const includeDeleted = flag === '1' || flag === 'true';
+  const rows = await planner.listPlans(userId(c), { includeDeleted });
   return c.json({ success: true, data: rows });
 });
 

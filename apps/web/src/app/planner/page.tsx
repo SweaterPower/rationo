@@ -53,7 +53,10 @@ export default function PlannerPage() {
   }
 
   async function handleDelete(id: string) {
-    if (!confirm('Delete this meal plan? This cannot be undone.')) return;
+    if (
+      !confirm('Delete this meal plan? You can restore it from "Recently deleted" within 30 days.')
+    )
+      return;
     const res = await plannerApi.deletePlan(id);
     if (res.success) setPlans((prev) => prev.filter((p) => p.id !== id));
     else setError(res.error ?? 'Failed to delete plan');

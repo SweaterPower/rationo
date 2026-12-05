@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 const NAV = [
   { href: '/planner', label: 'Meal Plans', icon: '📋' },
   { href: '/planner/recipes', label: 'Recipes', icon: '🍲' },
+  { href: '/planner/deleted', label: 'Recently deleted', icon: '🗑' },
 ];
 
 export default function PlannerLayout({ children }: { children: React.ReactNode }) {

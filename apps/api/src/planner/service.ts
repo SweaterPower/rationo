@@ -210,12 +210,23 @@ export class PlannerService {
 
   // ── Plans ────────────────────────────────────────────────────────────────
 
-  async listPlans(userId: string) {
+  /**
+   * List the user's meal plans.
+   *
+   * `includeDeleted` widens the default scope (live rows only) to soft-deleted
+   * plans as well — the "Recently deleted" view needs them to offer a restore.
+   * The flag is additive: without it the query is byte-for-byte the old one, so
+   * every existing client keeps seeing exactly the live plans.
+   */
+  async listPlans(userId: string, options: { includeDeleted?: boolean } = {}) {
     const db = getDb();
+    const scope = options.includeDeleted
+      ? eq(mealPlans.userId, userId)
+      : and(eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt));
     const rows = await db
       .select()
       .from(mealPlans)
-      .where(and(eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt)))
+      .where(scope)
       .orderBy(sql`${mealPlans.startDate} desc`);
 
     if (rows.length === 0) return [];
