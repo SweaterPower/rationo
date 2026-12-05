@@ -20,6 +20,8 @@ coverage/
 .idea/
 .vscode/
 .nanocoder/
+# Cursor MCP config holds a 30-day bearer token — never commit it
+.cursor/
 *.swp
 *.swo
 .DS_Store

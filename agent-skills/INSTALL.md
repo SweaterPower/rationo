@@ -95,6 +95,18 @@ openclaw skills info rationo   # → "rationo ✓ Ready"
 required`) — the copy in this repo has it, so install the directory as-is instead of hand-copying
 only `SKILL.md`.
 
+After `git pull` the installed copy is stale and a plain re-install does **not** overwrite it:
+`openclaw skills install` answers «Skill already exists … Re-run with force/update», and
+`openclaw skills update` is for ClawHub installs only — it says «not tracked as a ClawHub install»
+for a local path like this one. So refresh with:
+
+```bash
+openclaw skills install --force /path/to/rationo/agent-skills/rationo && openclaw skills info rationo
+```
+
+This matters because the copy is a real copy, not a live pointer: the agent keeps reading the old
+markdown (old tool names, old rules) until you force the re-install.
+
 ## 3. Claude Desktop
 
 Edit the config file (create it if missing) and restart the app:
@@ -145,6 +157,13 @@ Reload the window, then check the MCP panel lists 14 `rationo` tools. For the pl
 file (`.cursor/rules/rationo.mdc`) whose body is the content of `SKILL.md`, and tell the agent to
 follow `agent-skills/rationo/principles.md` for anything that changes data.
 
+**Do not commit `.cursor/mcp.json`.** The file holds the bearer token from step 1, and that token is
+valid for 30 days for the whole account — once it is in git history it is in every clone and every
+backup, and rotating `AUTH_SECRET` is the only way to kill it. Keep the file local: `.cursor/` is
+already in this repo's `.gitignore`, so a project-local `.cursor/mcp.json` stays untracked. If you
+keep the config at `~/.cursor/mcp.json` it is outside the repo anyway — never `git add -f` it into
+some other repository either. Treat the literal token as a secret, not as config.
+
 ## 5. Prove it works
 
 In any client, ask for a read first — it needs no arguments and proves auth end to end:
@@ -169,5 +188,18 @@ yes and the agent calls again with the preview id does anything change.
 ## 6. Updating
 
 The server follows the repo: `git pull`, then `npm install && npm run build -w @rationo/mcp`. The
-token survives rebuilds; the skill is re-read from disk on the agent's next start, so reinstall it
-only if you copied rather than pointed at the folder.
+token survives rebuilds.
+
+The skill does **not** follow the repo by itself — OpenClaw copied the folder at install time. After
+every `git pull` that touches `agent-skills/rationo`, re-install it with `--force` (a plain
+`skills install` refuses with «already exists», and `skills update` only handles ClawHub installs):
+
+```bash
+npm install && npm run build -w @rationo/mcp
+openclaw skills install --force /path/to/rationo/agent-skills/rationo
+openclaw skills info rationo    # check the date/content is the new one
+```
+
+Clients with no skills directory (Claude Desktop, Cursor) re-read `SKILL.md` on their next start if
+you attached the folder by path, so they need no step here — only re-attach if you pasted the text
+into a rule file instead.
