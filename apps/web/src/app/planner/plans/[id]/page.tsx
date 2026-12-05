@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
   plannerApi,
@@ -10,6 +11,9 @@ import {
   type PlannerRecipe,
   type ShoppingItem,
 } from '@/lib/planner-api';
+import { ErrorState } from '@/components/feedback/ErrorState';
+import { EmptyState } from '@/components/feedback/EmptyState';
+import { PlanDetailSkeleton } from '@/components/feedback/Skeleton';
 
 const SLOT_ORDER: MealSlot[] = ['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2'];
 const SLOT_LABELS: Record<MealSlot, string> = {
@@ -62,7 +66,16 @@ export default function PlanDetailPage() {
   const [shopping, setShopping] = useState<ShoppingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<'plan' | 'shopping'>('plan');
+  // What "Try again" should repeat: the last action that failed, not just a
+  // dismiss of the banner.
+  const [retryAction, setRetryAction] = useState<(() => void) | null>(null);
+
+  const fail = useCallback((message: string, retry?: () => void) => {
+    setError(message);
+    setRetryAction(retry ? () => retry : null);
+  }, []);
 
   // Picker state: which cell is being filled
   const [picker, setPicker] = useState<{ date: string; slot: MealSlot } | null>(null);
@@ -70,13 +83,14 @@ export default function PlanDetailPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     const [planRes, recipesRes, shoppingRes] = await Promise.all([
       plannerApi.getPlan(planId),
       plannerApi.listRecipes(),
       plannerApi.getShoppingList(planId),
     ]);
     if (planRes.success && planRes.data) setPlan(planRes.data);
-    else setError(planRes.error ?? 'Failed to load plan');
+    else setLoadError(planRes.error ?? 'Failed to load plan');
 
     if (recipesRes.success && recipesRes.data) setRecipes(recipesRes.data);
     if (shoppingRes.success && shoppingRes.data) setShopping(shoppingRes.data.items);
@@ -112,7 +126,7 @@ export default function PlanDetailPage() {
       servingsPlanned: 1,
     });
     if (!res.success) {
-      setError(res.error ?? 'Failed to add meal');
+      fail(res.error ?? 'Failed to add meal', () => assignRecipe(recipeId));
       return;
     }
     setPicker(null);
@@ -131,7 +145,7 @@ export default function PlanDetailPage() {
   async function removeItem(item: PlannerPlanItem) {
     const res = await plannerApi.deleteItem(planId, item.id);
     if (!res.success) {
-      setError(res.error ?? 'Failed to remove meal');
+      fail(res.error ?? 'Failed to remove meal', () => removeItem(item));
       return;
     }
     await refreshAll();
@@ -142,7 +156,7 @@ export default function PlanDetailPage() {
     if (next === item.servingsPlanned) return;
     const res = await plannerApi.updateItem(planId, item.id, { servingsPlanned: next });
     if (!res.success) {
-      setError(res.error ?? 'Failed to update servings');
+      fail(res.error ?? 'Failed to update servings', () => changeServings(item, delta));
       return;
     }
     await refreshAll();
@@ -153,7 +167,7 @@ export default function PlanDetailPage() {
     if (item.date === target.date && item.mealSlot === target.slot) return;
     const occupied = itemsByCell.get(`${target.date}|${target.slot}`);
     if (occupied) {
-      setError('That slot is already taken — remove the other meal first.');
+      fail('That slot is already taken — remove the other meal first.');
       return;
     }
     const res = await plannerApi.updateItem(planId, item.id, {
@@ -161,7 +175,7 @@ export default function PlanDetailPage() {
       mealSlot: target.slot,
     });
     if (!res.success) {
-      setError(res.error ?? 'Failed to move meal');
+      fail(res.error ?? 'Failed to move meal', () => moveItem(item, target));
       return;
     }
     await refreshAll();
@@ -170,7 +184,7 @@ export default function PlanDetailPage() {
   async function regenerate() {
     const res = await plannerApi.regenerateShoppingList(planId);
     if (res.success && res.data) setShopping(res.data.items);
-    else setError(res.error ?? 'Failed to rebuild shopping list');
+    else fail(res.error ?? 'Failed to rebuild shopping list', regenerate);
   }
 
   async function toggleChecked(item: ShoppingItem) {
@@ -179,30 +193,39 @@ export default function PlanDetailPage() {
     const res = await plannerApi.setShoppingItemChecked(planId, item.id, next);
     if (!res.success) {
       setShopping((prev) => prev.map((i) => (i.id === item.id ? { ...i, checked: !next } : i)));
-      setError(res.error ?? 'Failed to update item');
+      fail(res.error ?? 'Failed to update item', () => toggleChecked(item));
     }
   }
 
   async function deleteShoppingItem(item: ShoppingItem) {
     const res = await plannerApi.deleteShoppingItem(planId, item.id);
     if (res.success) setShopping((prev) => prev.filter((i) => i.id !== item.id));
-    else setError(res.error ?? 'Failed to delete item');
+    else fail(res.error ?? 'Failed to delete item', () => deleteShoppingItem(item));
   }
 
   async function deletePlan() {
     if (!confirm('Delete this entire meal plan?')) return;
     const res = await plannerApi.deletePlan(planId);
     if (res.success) router.push('/planner');
-    else setError(res.error ?? 'Failed to delete plan');
+    else fail(res.error ?? 'Failed to delete plan', deletePlan);
   }
 
   if (loading) {
-    return <div className="p-6 text-[var(--muted-foreground)]">Loading…</div>;
+    return (
+      <div className="max-w-6xl mx-auto p-6">
+        <PlanDetailSkeleton />
+      </div>
+    );
   }
   if (!plan) {
     return (
-      <div className="p-6">
-        <p className="text-[var(--error)]">{error ?? 'Meal plan not found'}</p>
+      <div className="max-w-6xl mx-auto p-6">
+        <ErrorState
+          title="We couldn't open this meal plan"
+          error={loadError ?? 'Meal plan not found'}
+          onRetry={load}
+          hint="If it was deleted, you can bring it back from “Recently deleted” for 30 days."
+        />
       </div>
     );
   }
@@ -234,12 +257,20 @@ export default function PlanDetailPage() {
       </div>
 
       {error && (
-        <div className="mb-4 px-4 py-3 rounded-lg bg-red-50 text-sm text-[var(--error)] flex justify-between items-start gap-4">
-          <span>{error}</span>
-          <button onClick={() => setError(null)} className="text-xs underline shrink-0">
-            dismiss
-          </button>
-        </div>
+        <ErrorState
+          variant="inline"
+          title="That didn't work"
+          error={error}
+          onRetry={
+            retryAction
+              ? () => {
+                  setError(null);
+                  retryAction();
+                }
+              : undefined
+          }
+          onDismiss={() => setError(null)}
+        />
       )}
 
       <div className="flex gap-1 border-b border-[var(--border)] mb-5">
@@ -260,6 +291,24 @@ export default function PlanDetailPage() {
 
       {tab === 'plan' && (
         <>
+          {plan.items.length === 0 && (
+            <div className="mb-4">
+              <EmptyState
+                icon="🍽"
+                title="This plan has no meals yet"
+                description={
+                  recipes.length === 0
+                    ? "You don't have any recipes to put in it yet — add one, then come back and fill the week."
+                    : 'Click any + cell in the grid below to drop a recipe into breakfast, lunch or dinner.'
+                }
+                action={
+                  recipes.length === 0
+                    ? { label: 'Add a recipe first', href: '/planner/recipes' }
+                    : undefined
+                }
+              />
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="border-collapse">
               <thead>
@@ -371,10 +420,12 @@ export default function PlanDetailPage() {
           </div>
 
           {shopping.length === 0 ? (
-            <div className="text-center text-[var(--muted-foreground)] py-16">
-              <p className="text-lg">Shopping list is empty</p>
-              <p className="text-sm mt-1">Add meals to the plan, then press “Rebuild from plan”</p>
-            </div>
+            <EmptyState
+              icon="🛒"
+              title="Shopping list is empty"
+              description="It is built from the ingredients of every meal in this plan. Add meals, then rebuild the list in one click."
+              action={{ label: 'Rebuild from plan', onClick: regenerate }}
+            />
           ) : (
             <div className="space-y-6">
               {grouped.map(([category, items]) => (
@@ -437,9 +488,18 @@ export default function PlanDetailPage() {
             </div>
             <div className="overflow-y-auto p-2">
               {recipes.length === 0 ? (
-                <p className="p-4 text-sm text-[var(--muted-foreground)]">
-                  No recipes yet. Add some in the Recipes section first.
-                </p>
+                <div className="p-4 text-sm text-[var(--muted-foreground)]">
+                  <p>
+                    You have no recipes in your library yet, so there is nothing to put in this
+                    slot.
+                  </p>
+                  <Link
+                    href="/planner/recipes"
+                    className="inline-block mt-2 text-[var(--primary)] underline"
+                  >
+                    Add a recipe
+                  </Link>
+                </div>
               ) : (
                 <ul>
                   {recipes.map((r) => (

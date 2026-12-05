@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { plannerApi, type PlannerRecipe } from '@/lib/planner-api';
+import { ErrorState } from '@/components/feedback/ErrorState';
+import { EmptyState } from '@/components/feedback/EmptyState';
+import { RecipesSkeleton } from '@/components/feedback/Skeleton';
 
 interface RecipeFormState {
   id: string | null;
@@ -38,15 +41,17 @@ export default function RecipesPage() {
   const [recipes, setRecipes] = useState<PlannerRecipe[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [form, setForm] = useState<RecipeFormState>(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     const res = await plannerApi.listRecipes();
     if (res.success && res.data) setRecipes(res.data);
-    else setError(res.error ?? 'Failed to load recipes');
+    else setLoadError(res.error ?? 'Failed to load recipes');
     setLoading(false);
   }, []);
 
@@ -131,9 +136,12 @@ export default function RecipesPage() {
       </div>
 
       {error && (
-        <div className="mb-4 px-4 py-3 rounded-lg bg-red-50 text-sm text-[var(--error)]">
-          {error}
-        </div>
+        <ErrorState
+          variant="inline"
+          title="That didn't work"
+          error={error}
+          onDismiss={() => setError(null)}
+        />
       )}
 
       {showForm && (
@@ -235,12 +243,21 @@ export default function RecipesPage() {
       )}
 
       {loading ? (
-        <p className="text-[var(--muted-foreground)]">Loading…</p>
+        <RecipesSkeleton />
+      ) : loadError ? (
+        <ErrorState
+          title="We couldn't load your recipes"
+          error={loadError}
+          onRetry={load}
+          hint="Your recipes are safe — this is only the library on screen."
+        />
       ) : recipes.length === 0 ? (
-        <div className="text-center text-[var(--muted-foreground)] py-16">
-          <p className="text-lg">No recipes yet</p>
-          <p className="text-sm mt-1">Add your first recipe to start building plans</p>
-        </div>
+        <EmptyState
+          icon="🍲"
+          title="Your recipe library is empty"
+          description="Recipes are the building blocks of a plan: add the ones you cook, then drop them into breakfast, lunch and dinner slots."
+          action={{ label: '+ Add your first recipe', onClick: startCreate }}
+        />
       ) : (
         <ul className="grid gap-4 md:grid-cols-2">
           {recipes.map((recipe) => (

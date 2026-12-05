@@ -1,9 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { plannerApi, type PlannerPlan } from '@/lib/planner-api';
+import { ErrorState } from '@/components/feedback/ErrorState';
+import { EmptyState } from '@/components/feedback/EmptyState';
+import { PlansSkeleton } from '@/components/feedback/Skeleton';
 
 function todayISO(offsetDays = 0): string {
   const d = new Date();
@@ -16,7 +19,9 @@ export default function PlannerPage() {
   const [plans, setPlans] = useState<PlannerPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState({
     title: '',
     startDate: todayISO(),
@@ -25,9 +30,10 @@ export default function PlannerPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     const res = await plannerApi.listPlans();
     if (res.success && res.data) setPlans(res.data);
-    else setError(res.error ?? 'Failed to load plans');
+    else setLoadError(res.error ?? 'Failed to load plans');
     setLoading(false);
   }, []);
 
@@ -70,9 +76,12 @@ export default function PlannerPage() {
       </p>
 
       {error && (
-        <div className="mb-4 px-4 py-3 rounded-lg bg-red-50 text-sm text-[var(--error)]">
-          {error}
-        </div>
+        <ErrorState
+          variant="inline"
+          title="That didn't work"
+          error={error}
+          onDismiss={() => setError(null)}
+        />
       )}
 
       {/* New plan form */}
@@ -85,6 +94,7 @@ export default function PlannerPage() {
           <label className="text-sm">
             <span className="block text-[var(--muted-foreground)] mb-1">Title (optional)</span>
             <input
+              ref={titleInputRef}
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
               placeholder="Week of…"
@@ -123,12 +133,24 @@ export default function PlannerPage() {
 
       {/* Plan list */}
       {loading ? (
-        <p className="text-[var(--muted-foreground)]">Loading…</p>
+        <PlansSkeleton />
+      ) : loadError ? (
+        <ErrorState
+          title="We couldn't load your meal plans"
+          error={loadError}
+          onRetry={load}
+          hint="Nothing was changed — this is only the list on screen."
+        />
       ) : plans.length === 0 ? (
-        <div className="text-center text-[var(--muted-foreground)] py-16">
-          <p className="text-lg">No meal plans yet</p>
-          <p className="text-sm mt-1">Create one above to get started</p>
-        </div>
+        <EmptyState
+          icon="📋"
+          title="No meal plans yet"
+          description="A plan is a week (or any date range) of meals. Name it, pick the dates, and start dropping recipes into slots."
+          action={{
+            label: 'Create your first plan',
+            onClick: () => titleInputRef.current?.focus(),
+          }}
+        />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {plans.map((plan) => (

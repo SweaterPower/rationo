@@ -1,9 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
 import { plannerApi, type PlannerPlan } from '@/lib/planner-api';
 import { recentlyDeleted, daysLeftToRestore, RECOVERY_WINDOW_DAYS } from '@/lib/recently-deleted';
+import { ErrorState } from '@/components/feedback/ErrorState';
+import { EmptyState } from '@/components/feedback/EmptyState';
+import { DeletedPlansSkeleton } from '@/components/feedback/Skeleton';
 
 function formatDeleted(deletedAt: string | null | undefined): string {
   if (!deletedAt) return 'deleted';
@@ -16,14 +18,16 @@ export default function DeletedPlansPage() {
   const [plans, setPlans] = useState<PlannerPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setLoadError(null);
     const res = await plannerApi.listDeletedPlans();
     if (res.success && res.data) setPlans(recentlyDeleted(res.data));
-    else setError(res.error ?? 'Failed to load deleted plans');
+    else setLoadError(res.error ?? 'Failed to load deleted plans');
     setLoading(false);
   }, []);
 
@@ -52,24 +56,24 @@ export default function DeletedPlansPage() {
         your plans with all its meals.
       </p>
 
-      {error && (
-        <div className="mb-4 px-4 py-3 rounded-lg bg-red-50 text-sm text-[var(--error)]">
-          {error}
-        </div>
-      )}
+      {error && <ErrorState variant="inline" title="That didn't work" error={error} />}
 
       {loading ? (
-        <p className="text-[var(--muted-foreground)]">Loading…</p>
+        <DeletedPlansSkeleton />
+      ) : loadError ? (
+        <ErrorState
+          title="We couldn't load your deleted plans"
+          error={loadError}
+          onRetry={load}
+          hint={`Nothing is lost — deleted plans stay here for ${RECOVERY_WINDOW_DAYS} days.`}
+        />
       ) : plans.length === 0 ? (
-        <div className="text-center text-[var(--muted-foreground)] py-16">
-          <p className="text-lg">Nothing deleted</p>
-          <p className="text-sm mt-1">
-            Plans you delete show up here for {RECOVERY_WINDOW_DAYS} days
-          </p>
-          <Link href="/planner" className="inline-block mt-4 text-sm underline">
-            Back to plans
-          </Link>
-        </div>
+        <EmptyState
+          icon="🗑"
+          title="Nothing deleted"
+          description={`Plans you delete show up here for ${RECOVERY_WINDOW_DAYS} days, so you can bring back the meals too.`}
+          action={{ label: 'Back to my plans', href: '/planner' }}
+        />
       ) : (
         <ul className="space-y-3">
           {plans.map((plan) => {
