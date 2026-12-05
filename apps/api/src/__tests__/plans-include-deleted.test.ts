@@ -148,6 +148,41 @@ describe('GET /api/planner/plans — deleted plans are opt-in', () => {
     expect(opsIn(where)).not.toContain('isNull');
   });
 
+  it('a deleted plan reports the meals Restore brings back, not 0', async () => {
+    // Review 2026-12-05 01:10: `deletePlan` soft-deletes the plan's items, so a
+    // counter filtered on `deleted_at IS NULL` showed "0 planned meals" under a
+    // deleted plan that Restore does hand back with its meals.
+    const app = await buildApp();
+    mockDb.select.mockReturnValueOnce(chain([LIVE_PLAN, DELETED_PLAN])).mockReturnValueOnce(
+      chain([
+        { mealPlanId: LIVE_PLAN.id, liveCount: 2, totalCount: 2 },
+        // Both meals were soft-deleted with the plan: restorable, 2 of 2.
+        { mealPlanId: DELETED_PLAN.id, liveCount: 0, totalCount: 2 },
+      ]),
+    );
+
+    const res = await app.request('/api/planner/plans?includeDeleted=1');
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.data.find((p: any) => p.id === DELETED_PLAN.id).itemCount).toBe(2);
+    expect(body.data.find((p: any) => p.id === LIVE_PLAN.id).itemCount).toBe(2);
+  });
+
+  it('live plans keep counting live meals only', async () => {
+    // A live plan that once had meals removed must not inherit their ghost count.
+    const app = await buildApp();
+    mockDb.select
+      .mockReturnValueOnce(chain([LIVE_PLAN]))
+      .mockReturnValueOnce(chain([{ mealPlanId: LIVE_PLAN.id, liveCount: 1, totalCount: 3 }]));
+
+    const res = await app.request('/api/planner/plans');
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.data[0].itemCount).toBe(1);
+  });
+
   it('?includeDeleted=true is accepted as well', async () => {
     const app = await buildApp();
     mockDb.select.mockReturnValueOnce(chain([DELETED_PLAN])).mockReturnValueOnce(chain([]));

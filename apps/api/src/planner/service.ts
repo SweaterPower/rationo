@@ -231,25 +231,33 @@ export class PlannerService {
 
     if (rows.length === 0) return [];
 
+    // "Recently deleted" must tell the truth about what Restore brings back.
+    // `deletePlan` soft-deletes the plan's items too, so a live-only count would
+    // report "0 planned meals" under every deleted plan while Restore hands the
+    // meals back. Count both flavours in one pass and pick per row: deleted plans
+    // report everything Restore un-deletes, live plans keep exactly the old
+    // number (live items only).
     const counts = await db
       .select({
         mealPlanId: mealPlanItems.mealPlanId,
-        count: sql<number>`count(*)::int`,
+        liveCount: sql<number>`cast(count(*) filter (where ${mealPlanItems.deletedAt} is null) as int)`,
+        totalCount: sql<number>`cast(count(*) as int)`,
       })
       .from(mealPlanItems)
       .where(
-        and(
-          inArray(
-            mealPlanItems.mealPlanId,
-            rows.map((r) => r.id),
-          ),
-          isNull(mealPlanItems.deletedAt),
+        inArray(
+          mealPlanItems.mealPlanId,
+          rows.map((r) => r.id),
         ),
       )
       .groupBy(mealPlanItems.mealPlanId);
 
-    const byPlan = new Map(counts.map((c) => [c.mealPlanId, c.count]));
-    return rows.map((r) => ({ ...r, itemCount: byPlan.get(r.id) ?? 0 }));
+    const byPlan = new Map(counts.map((c) => [c.mealPlanId, c]));
+    return rows.map((r) => {
+      const counted = byPlan.get(r.id);
+      const itemCount = r.deletedAt ? (counted?.totalCount ?? 0) : (counted?.liveCount ?? 0);
+      return { ...r, itemCount };
+    });
   }
 
   async getPlan(userId: string, planId: string) {
