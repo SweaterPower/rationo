@@ -165,17 +165,24 @@ external recipe search and nutrition validation.
 
 ## 8. Agent Integration Layer
 
-Rationo's REST API is the source of truth. Agents (MCP clients, IDE assistants) do **not** talk to the REST API directly — they talk to the **MCP server**, which holds their bearer token and translates REST endpoints into typed tool calls. That server is planned, not built.
+Rationo's REST API is the source of truth. Agents (MCP clients, IDE assistants) do **not** talk to the REST API directly — they talk to the **MCP server**, which holds their bearer token and translates REST endpoints into typed tool calls.
+
+That server is built: `packages/mcp/` (`@rationo/mcp`) is a stdio process that
+exposes 14 tools — 5 read, 5 write, and 4 gated behind an explicit confirmation
+preview — each mapped onto the real `/api/planner/*` routes. The playbook that
+teaches a model to use them lives in `agent-skills/rationo/`.
+
+Status: **implemented** (stdio transport only; an HTTP+SSE transport is not built).
 
 ```
    Agent (OpenClaw / Claude Desktop / Cursor)
        │
-       │  MCP protocol (stdio or HTTP+SSE)
+       │  MCP protocol (stdio)
        ▼
    MCP server (packages/mcp/)
-       │  holds: agent bearer, third-party API keys
+       │  holds: agent bearer, read from its own env — never from tool arguments
        ▼
-   Rationo REST API (apps/api/, /v1/*)
+   Rationo REST API (apps/api/, /api/*)
        │
        ▼
    PostgreSQL (source of truth)
@@ -223,7 +230,9 @@ Status: **implemented**.
 ### 9.2 Optimistic concurrency
 
 `version INT NOT NULL DEFAULT 1` on mutable tables. Planner mutations accept a
-`version` field in the body; a mismatch returns `409 Conflict`.
+`version` field in the body (or an `If-Match` header); a mismatch returns
+`409 Conflict` carrying `current` / `your_version` and the machine tag
+`details.reason = "version_conflict"` (contract §4, §12).
 
 Status: **implemented** for recipes and meal plans.
 
@@ -232,13 +241,16 @@ Status: **implemented** for recipes and meal plans.
 `deleted_at TIMESTAMPTZ NULL` on mutable tables; every read filters
 `deleted_at IS NULL`. Partial unique indexes let a deleted row free its slot.
 
-Status: **implemented** (restore endpoint still pending).
+Status: **implemented** for plans (`POST /api/planner/plans/{id}/restore`);
+recipes and plan items are soft-deleted but have no restore route yet, so their
+MCP previews say so in `warning`. Hard delete after 30 days is still pending.
 
-### 9.4 Audit trail (planned)
+### 9.4 Audit trail
 
-`entity_changes` table records `(entity_type, entity_id, op, before, after, actor_type, actor_id, request_id, created_at)` for every mutation. Populated by an API middleware (not a DB trigger) so the actor context is preserved. Web UI exposes per-entity history and a global "last 100 changes" feed.
+`entity_changes` table records `(user_id, entity_type, entity_id, action, actor, before, after, created_at)` for every planner mutation. Populated by an API middleware (not a DB trigger) so the actor context is preserved; `actor` is `user` or `agent:<id>`. Only successful (2xx) mutations are written — a 409 or 400 changed nothing. The write is best-effort: a failed audit insert is logged and never turns a 2xx into a 500.
 
-Status: **to implement** — schema + middleware + web views.
+Status: **implemented** (schema + middleware). The per-entity "History" panel and
+the global "last 100 changes" feed in the web UI are **not built yet**.
 
 ### 9.5 Idempotency keys
 
@@ -249,12 +261,14 @@ Status: **implemented** (`middleware/idempotency.ts`).
 
 ### 9.6 Rate limiting
 
-Per-user fixed-window in-process limiter on `/api/validation/*`,
-`/api/recipes/*`, `/api/planner/*`. `429` with `Retry-After` and
-`X-RateLimit-*` headers.
+Per-user sliding-window limiter on three route groups, 60 s each:
+`/api/validation/*` 30 calls, `/api/recipes/*` 60, `/api/planner/*` 120. Every
+response carries `X-RateLimit-Limit` and `X-RateLimit-Remaining`; a rejection is
+`429` with `Retry-After`. With Redis the window is shared by all API instances
+(atomic Lua script); when Redis is unreachable the limiter falls back to an
+in-process window and keeps enforcing the same limits.
 
-Status: **implemented** as a single-process limiter; a Redis-backed sliding
-window is still planned for multi-instance deployments.
+Status: **implemented** (`middleware/rate-limit.ts`).
 
 ---
 
@@ -265,7 +279,7 @@ Two auth methods on the same API surface, not interchangeable:
 | Method | Audience | Where the secret lives |
 |---|---|---|
 | Web session (cookie / Clerk token) | Browser UI | Clerk / Auth0 (planned) |
-| Agent bearer (`Authorization: Bearer <jwt>`) | MCP clients, scripts | MCP server's secret store |
+| Agent bearer (`Authorization: Bearer <jwt>`) | MCP clients, scripts | MCP server's environment (`RATIONO_AGENT_TOKEN`) |
 
 The dev shortcut `X-User-Id: <uuid>` is permitted only when `NODE_ENV !== 'production'`. The MCP server injects the bearer on every call; the agent never sees it.
 

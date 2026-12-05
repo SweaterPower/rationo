@@ -7,8 +7,13 @@ into a date/slot grid, and get a shopping list with nutrition rolled up from the
 plan. Recipe search and nutrition validation use optional external APIs.
 
 There is no built-in LLM and no chat UI: an agent (OpenClaw, Claude Desktop,
-Cursor, …) drives Rationo over MCP instead. The MCP layer is not built yet — see
-`docs/mcp-strategy.md` and `docs/llm-agent-contract.md`.
+Cursor, …) drives Rationo over MCP instead. That layer exists: `packages/mcp/`
+ships `rationo-mcp`, a stdio MCP server with 14 tools mapped onto the REST API,
+and `agent-skills/rationo/` is the playbook that teaches an agent to use them.
+See `docs/mcp-strategy.md` and `docs/llm-agent-contract.md` for the design.
+
+The web UI and the REST API are the only things you need to run the app; MCP is
+an opt-in extra for agents.
 
 ---
 
@@ -38,7 +43,7 @@ Cursor, …) drives Rationo over MCP instead. The MCP layer is not built yet —
         └──────────────► PostgreSQL ◄─────────┘
 ```
 
-Agents (future): `Agent (MCP client) → rationo-mcp → this REST API`.
+Agents: `Agent (MCP client) → rationo-mcp (packages/mcp) → this REST API`.
 
 ### Tech Stack
 
@@ -206,7 +211,10 @@ rationo/
 │   ├── database/           # Drizzle schema + migration runner
 │   │   ├── src/
 │   │   └── drizzle/        # Generated SQL migrations
+│   ├── mcp/                # rationo-mcp — stdio MCP server over the REST API
+│   │   └── src/
 │   └── shared/             # TypeScript types shared between packages
+├── agent-skills/rationo/   # Agent playbook (skill markdown, install instructions)
 ├── docker/                 # Single Dockerfile + unified Docker Compose
 └── docs/                   # Architecture, PRD, UX flow docs
 ```

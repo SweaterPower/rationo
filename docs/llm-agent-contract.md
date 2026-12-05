@@ -11,7 +11,7 @@ Read this before writing a skill, MCP tool, or system prompt that talks to Ratio
 The backend is the **single source of truth**. The agent never holds authoritative state.
 
 - Before any mutation, the agent MUST `GET` the current entity (fresh read, no cache older than 5 minutes or since the last mutation in the same session).
-- Every mutation response MUST include `{before, after}` for non-idempotent operations. The agent surfaces the diff to the user unless the user opted out.
+- Mutation responses return the entity as it now stands (`{success: true, data: {...}}`); they do **not** carry a `{before, after}` diff yet. The audit trail (§8) records both states server-side. Until a diff field lands, an agent that needs to show what changed must read the entity before the call and compare.
 - The agent's conversational context is **never trusted** as state. The agent is a translator, not a database.
 
 ## 2. Authentication
@@ -88,21 +88,36 @@ There are **no dedicated `*-preview` REST routes** on the API today. The REST su
 
 Bulk delete, bulk create (>10) and LLM config reset are **not implemented yet** and have no endpoints; they will get their own preview contract when they land. Until then an agent must not claim they exist.
 
-**Preview response shape:**
+**Preview response shape** (a real `delete_meal_plan` preview — the only
+operation whose entities can be restored today):
 
 ```json
 {
-  "operation": "delete_recipes",
-  "affected_count": 12,
-  "items": [{ "id": "...", "title": "..." }],
+  "operation": "delete_meal_plan",
+  "affected_count": 2,
+  "items": [
+    { "id": "plan-uuid", "title": "Week 12" },
+    { "id": "item-uuid", "title": "2026-12-07 breakfast" }
+  ],
   "recoverable_until": "2026-12-29T10:00:00Z",
-  "warning": "Recipes used in active meal plans will keep those plans but lose their source."
+  "warning": "Soft delete: the plan and its 1 meal(s) disappear from listings but can be restored within 30 days (POST /plans/{id}/restore). The shopping list goes with the plan."
 }
 ```
+
+`affected_count` counts the plan plus its meals, and `items` is capped — a long
+list is summarised in `warning` rather than truncated silently. The preview
+travels inside `details.preview` next to `details.previewId` and
+`details.instruction`.
 
 The agent MUST show this preview verbatim (or a faithful summary) and wait for a `yes` / `подтверждаю` before the mutating call. A `previewId` is single-use, expires after 10 minutes, and is bound to the tool name plus the arguments it was issued for: a call with missing, expired, already-used, or mismatched `previewId` is rejected instead of mutating. `recoverable_until` is only populated where a restore route exists (§7); otherwise the preview says so in `warning`.
 
 ## 6. Idempotency & collision handling
+
+> Status: the collision half of this section is **not implemented**. No table has
+> a `slug` column and no endpoint enforces name uniqueness, so no route returns
+> the `409 duplicate` body below. Agents will not see it today; the rules stay
+> here because they bind whoever implements duplicate detection. The
+> idempotency half (bottom of this section) is implemented.
 
 For creation endpoints, uniqueness is enforced on `(user_id, slug)` where `slug` is the URL-safe normalized form of the entity name.
 
@@ -129,45 +144,74 @@ No entity is hard-deleted by user action. Every mutable table has:
 
 - `deleted_at TIMESTAMPTZ NULL` — set on delete.
 - All read queries filter `WHERE deleted_at IS NULL` (default scope).
-- `restore: POST /api/planner/plans/{id}/restore` is available for 30 days. Today only meal plans have a restore route; recipes and plan items are soft-deleted but cannot be restored yet, and their previews say so in `warning`.
-- After 30 days, a nightly job hard-deletes soft-deleted rows (deferred to a later milestone).
+- `restore: POST /api/planner/plans/{id}/restore` exists, for meal plans only. The 30-day
+  recovery window is the promise, not an enforced rule: no nightly hard-delete job
+  exists yet, so a plan older than 30 days still restores.
+- Recipes and plan items are soft-deleted but have no restore route; their MCP
+  previews say so in `warning`.
+- After 30 days, a nightly job hard-deletes soft-deleted rows (deferred to a later
+  milestone).
 
-The web UI exposes a "Recently deleted" view so the user can recover from agent mistakes.
+The web UI exposes a "Recently deleted" view (`/planner/deleted`) so the user can
+recover from agent mistakes; it lists deleted plans with the days left in the
+30-day window.
 
 ## 8. Audit trail
 
-Every mutation writes a row to `entity_changes`:
+Every successful planner mutation writes a row to `entity_changes`:
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid | PK |
-| `entity_type` | varchar | `recipe`, `meal_plan`, `shopping_list_item`, etc. |
+| `user_id` | uuid | Owner; `NULL` if the user row was later deleted |
+| `entity_type` | varchar | `recipe`, `meal_plan`, `meal_plan_item`, `shopping_list`, `shopping_list_item` |
 | `entity_id` | uuid | The affected entity |
-| `op` | varchar | `create`, `update`, `delete`, `restore`, `bulk_*` |
+| `action` | varchar | `create`, `update`, `delete`, `restore` |
+| `actor` | varchar | `user`, or `agent:<id>` for a bearer-authenticated call |
 | `before` | jsonb | NULL for `create` |
 | `after` | jsonb | NULL for `delete` |
-| `actor_type` | varchar | `user`, `agent`, `system` |
-| `actor_id` | uuid | user_id, or NULL for `system` |
-| `request_id` | uuid | One per HTTP request, propagated to MCP calls |
 | `created_at` | timestamptz | default now() |
 
-Population is done in the API layer (one middleware), not in DB triggers, so it captures the actor context correctly. The web UI exposes a per-entity "History" panel and a global "Last 100 changes" list.
+Population is done in the API layer (one middleware), not in DB triggers, so it
+captures the actor context correctly. A failed mutation (400/404/409) changes
+nothing and is therefore **not** recorded. The write is best-effort: a broken
+audit insert is logged and never turns a successful mutation into a 500.
+
+There is no `request_id` column, and the web UI does not expose the per-entity
+"History" panel or the "Last 100 changes" feed yet — the data is written and
+readable, the views are still to build.
 
 ## 9. Rate limits
 
-Per-user limits, sliding window, enforced in Redis:
+Limits are **per user, per route group**, a sliding window of 60 seconds
+(`apps/api/src/index.ts`, enforced by `middleware/rate-limit.ts`):
 
-| Bucket | Limit | Headers on response |
+| Route group | Limit | Bucket name |
 |---|---|---|
-| Read | 600 req / min | `X-RateLimit-Remaining`, `X-RateLimit-Reset` |
-| Write | 60 req / min | same |
-| Bulk write | 10 req / min | same |
-| External MCP (search_recipes, lookup_calories) | 30 req / min per source | same |
+| `/api/planner/*` | 120 req / 60 s | `planner` |
+| `/api/recipes/*` | 60 req / 60 s | `recipes` |
+| `/api/validation/*` | 30 req / 60 s | `validation` |
 
-On `429 Too Many Requests`, the response includes `Retry-After: <seconds>`. The agent's playbook:
+The groups are independent: burning the 30-call validation budget does not
+narrow the 120-call planner budget. Everything outside those three groups —
+`/api/profile/*`, `/api/meal-plans/*` — is **not** rate limited today.
 
-1. If `Retry-After <= 5`: wait and retry once.
+Every response from a limited group carries two headers:
+
+- `X-RateLimit-Limit` — the budget for that group (120, 60 or 30).
+- `X-RateLimit-Remaining` — calls left in the current window (never negative).
+
+There is no `X-RateLimit-Reset` header; the length of the window is always 60 s.
+
+On `429 Too Many Requests` the response adds `Retry-After: <seconds>` — the wait
+until a call of that group fits under the limit again. The agent's playbook:
+
+1. If `Retry-After` is 5 or less: wait that long and retry once.
 2. Otherwise: tell the user the operation was rate-limited, do not retry automatically.
+
+A rejected call is not counted, so waiting out `Retry-After` is enough for the
+next call to fit; retrying earlier is rejected again with a newly computed,
+smaller `Retry-After`.
 
 ## 10. Bulk operations
 
@@ -192,9 +236,11 @@ The agent SHOULD prefer bulk over N individual calls when N ≥ 3.
 
 When the same entity is modified concurrently (agent and user, two devices, two agents):
 
-- The write with the higher `version` (i.e., the later write) wins.
-- The losing write receives 409 (see §4).
-- The audit log preserves both attempts in order.
+- A write carrying a stale `version` is rejected with 409 (see §4); it never lands.
+- A write without a `version` header or body field overwrites whatever is there
+  (last-write-wins) — this is the case agents must avoid by always sending one.
+- Only the write that actually landed is recorded in the audit log; the losing
+  attempt left no trace.
 - There is no automatic merge.
 
 This rule is simple, predictable, and works. CRDTs are out of scope.
@@ -208,7 +254,7 @@ This rule is simple, predictable, and works. CRDTs are out of scope.
 | 403 | Authenticated but not owner | Stop, never retry — this is a logic bug |
 | 404 | Entity not found | Re-read list, refresh context, ask user if entity should exist |
 | 409 version_conflict | See §4 | Show both versions, ask user |
-| 409 duplicate | See §6 | Offer reuse / rename / cancel |
+| 409 `duplicate` | Not emitted today — see §6 | Nothing to handle yet |
 | 422 | Bulk validation failed (per-item) | Show per-item errors by index |
 | 429 | Rate limited | See §9 |
 | 500 / 502 / 503 | Server error | One retry with backoff, then tell user |

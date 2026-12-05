@@ -6,8 +6,8 @@ The backend already exposes a REST API. Adding an MCP layer is not about new fun
 
 Three concrete benefits over letting agents call REST directly:
 
-1. **Secret isolation.** The MCP server holds the agent bearer and the third-party API keys (Spoonacular, USDA, etc.). The agent only ever sees tool arguments.
-2. **Tool surface, not endpoint surface.** An LLM sees `search_recipes(query, diet)` — a clean typed function. The same operation over REST is a 300-character curl command with headers, JSON body, error handling, and pagination. Tool surfaces are how LLMs use APIs correctly.
+1. **Secret isolation.** The MCP server holds the agent bearer (its own env) and, when it calls a third-party API, that key — the agent only ever sees tool arguments.
+2. **Tool surface, not endpoint surface.** An LLM sees `list_recipes()` or `add_meal_plan_item({planId, recipeId, date, mealSlot})` — a clean typed function. The same operation over REST is a 300-character curl command with headers, JSON body, error handling, and pagination. Tool surfaces are how LLMs use APIs correctly.
 3. **Multi-agent compatibility.** Claude Desktop, Cursor, OpenClaw, and any future MCP-compatible client connect to the same MCP server with zero changes. The agent skill (`agent-skills/rationo/SKILL.md`) is OpenClaw-specific; the MCP server is not.
 
 ## 2. What MCP does and does not do
@@ -51,10 +51,9 @@ Three concrete benefits over letting agents call REST directly:
                                       └─────────────────────┘
 ```
 
-> Path note: the tables below write `/v1/...` for readability. The API is
-> currently mounted at `/api/...` (see `apps/api/src/index.ts`); the MCP server
-> maps each tool to the real path. A version segment will be added later per
-> the contract's versioning rules.
+> Path note: every path below is the real one. The API is mounted at `/api/...`
+> (see `apps/api/src/index.ts`) and there is no `/v1/` segment yet; a version
+> segment will be added later per the contract's versioning rules.
 
 The MCP server is a thin adapter. It:
 
@@ -65,34 +64,49 @@ The MCP server is a thin adapter. It:
 - Maps the response to a tool result.
 - Maps errors to MCP error format (never leaks the bearer or external API keys).
 
-## 4. Tool catalog (initial)
+## 4. Tool catalog
 
-CRUD (Rationo internal):
+The catalog below is what `@rationo/mcp` actually advertises today: 14 tools over
+stdio, each a thin 1:1 mapping onto a real `/api/planner/*` route (paths are
+exactly what `packages/mcp/src/tools.ts` calls — no `/v1/` segment, no
+`{id}:action` suffixes).
+
+Read (no confirmation):
+
+| Tool | Maps to |
+|---|---|
+| `list_recipes` | `GET /api/planner/recipes` |
+| `get_recipe` | `GET /api/planner/recipes/{id}` |
+| `list_meal_plans` | `GET /api/planner/plans` |
+| `get_meal_plan` | `GET /api/planner/plans/{id}` |
+| `list_shopping_list` | `GET /api/planner/plans/{id}/shopping-list` |
+
+Write (accept `idempotencyKey`, and `version` → `If-Match` where the entity has
+a version):
 
 | Tool | Maps to | Notes |
 |---|---|---|
-| `list_recipes` | `GET /v1/recipes` | Supports filters, pagination |
-| `get_recipe` | `GET /v1/recipes/{id}` | |
-| `create_recipe` | `POST /v1/recipes` | 409 on duplicate, see contract §6 |
-| `update_recipe` | `PATCH /v1/recipes/{id}` | Requires `If-Match: version` |
-| `delete_recipe` | `POST /v1/recipes/{id}/delete` | Soft delete; preview first |
-| `restore_recipe` | `POST /v1/recipes/{id}/restore` | Within 30 days |
-| `search_recipes` | `GET /v1/recipes:search` | Local full-text search |
-| `list_meal_plans` | `GET /v1/meal-plans` | |
-| `get_meal_plan` | `GET /v1/meal-plans/{id}` | |
-| `create_meal_plan` | `POST /v1/meal-plans` | |
-| `update_meal_plan` | `PATCH /v1/meal-plans/{id}` | |
-| `delete_meal_plan` | `POST /v1/meal-plans/{id}/delete` | Preview first |
-| `add_meal_plan_item` | `POST /v1/meal-plans/{id}/items` | |
-| `remove_meal_plan_item` | `DELETE /v1/meal-plans/{id}/items/{itemId}` | Preview first |
-| `regenerate_shopping_list` | `POST /v1/meal-plans/{id}/shopping-list:regenerate` | Preview first |
-| `list_shopping_list` | `GET /v1/meal-plans/{id}/shopping-list` | |
-| `toggle_shopping_item` | `PATCH /v1/meal-plans/{id}/shopping-list/{itemId}` | |
-| `log_consumption` | `POST /v1/consumption-log` | For diet tracking |
-| `log_weight` | `POST /v1/weight-log` | |
-| `list_inventory` | `GET /v1/inventory` | |
-| `update_inventory` | `PATCH /v1/inventory/{id}` | |
-| `bulk_create_recipes` | `POST /v1/recipes:bulk` | For batch imports |
+| `create_recipe` | `POST /api/planner/recipes` | |
+| `update_recipe` | `PATCH /api/planner/recipes/{id}` | Requires `version` → `If-Match` |
+| `create_meal_plan` | `POST /api/planner/plans` | |
+| `add_meal_plan_item` | `POST /api/planner/plans/{id}/items` | 409 `details.reason: cell_occupied` when the cell is taken |
+| `update_meal_plan_item` | `PATCH /api/planner/plans/{id}/items/{itemId}` | Move / edit a placed meal |
+
+Destructive (preview first: without a `previewId` the tool only reads and returns
+the preview in a `confirmation_required` error):
+
+| Tool | Maps to | Notes |
+|---|---|---|
+| `delete_recipe` | `DELETE /api/planner/recipes/{id}` | 409 `entity_in_use` while a live plan uses it |
+| `delete_meal_plan` | `DELETE /api/planner/plans/{id}` | Restorable via `POST /api/planner/plans/{id}/restore` for 30 days |
+| `remove_meal_plan_item` | `DELETE /api/planner/plans/{id}/items/{itemId}` | |
+| `regenerate_shopping_list` | `POST /api/planner/plans/{id}/shopping-list/regenerate` | Rebuilds the list from plan ingredients, keeps `checked` |
+
+Not built yet (listed so the gap is explicit, not implied): `restore_recipe`,
+`search_recipes` as a local full-text tool, `toggle_shopping_item`,
+`log_consumption`, `log_weight`, `list_inventory`, `update_inventory`,
+`bulk_create_recipes`. The REST surface does not have all of them either — see
+`docs/llm-agent-contract.md` §13 for the routes that exist.
 
 External (third-party MCP servers, separate processes):
 
@@ -102,50 +116,57 @@ External (third-party MCP servers, separate processes):
 | `search_external_recipes` | TheMealDB MCP | Tier 2 recipe source |
 | `extract_recipe_url` | Spoonacular MCP | Tier 3 URL extraction |
 
-External MCP servers are independent processes and independent packages. They hold their own keys and are listed by the agent client at startup.
+External MCP servers are independent processes and independent packages. They hold their own keys and are listed by the agent client at startup. None of them ships with Rationo today.
 
-## 5. Resources (optional)
+## 5. Resources (not built)
 
-For agents that prefer URI-based reads:
-
-- `rationo://schema` — current OpenAPI summary, so the agent can refresh its knowledge of the data model.
-- `rationo://recipes` — full recipe list (paged, read-only).
-- `rationo://meal-plans/active` — the user's currently active meal plan.
-
-Resources are convenience shortcuts. The same data is available via tools.
+The planned URIs were `rationo://schema` (OpenAPI summary), `rationo://recipes`
+(paged recipe list) and `rationo://meal-plans/active` (the active plan). None of
+them exist: `@rationo/mcp` registers tools only, and no resource capability is
+advertised. Everything listed in §4 is readable through tools, so nothing is
+blocked by the gap.
 
 ## 6. Authentication flow
 
-1. The user runs `rationo-mcp login` (or sets `RATIONO_AGENT_TOKEN` in env). The MCP server stores the bearer in its own secret store (system keychain on macOS, `pass` on Linux, `dpapi` on Windows — implementation-specific).
-2. The MCP server injects the bearer on every REST call. The agent never sees it.
+1. Today the bearer comes from the environment, one variable per process: `RATIONO_AGENT_TOKEN` (HMAC-JWT issued by the API, scope `agent:<uuid>`) or, in dev only, `RATIONO_USER_ID` for the `X-User-Id` shortcut. There is no `rationo-mcp login` command and no keychain/`pass` integration yet — the env var is the whole secret store.
+2. The MCP server injects the bearer on every REST call. The agent never sees it, and it never appears in a tool argument or a tool result.
 3. The bearer is **per-user**, not per-machine. A user's token works on any machine they configure.
 4. Token rotation: when the REST API returns 401, the MCP server asks the user to re-authenticate. The agent sees a clear "auth expired, please log in" tool error, not a stack trace.
 
 ## 7. Error mapping
 
-The MCP server translates REST errors into MCP error codes so the agent can branch cleanly:
+A failed REST call does not become an MCP protocol error. The tool returns a
+normal result with `isError: true` and this body, so the agent can branch on
+`error.code` instead of parsing prose:
 
-| REST | MCP error code | MCP message |
+```json
+{ "ok": false, "error": { "code": "conflict", "message": "…", "status": 409, "details": { "reason": "cell_occupied" } } }
+```
+
+| REST | `error.code` | What else is in the body |
 |---|---|---|
-| 400 | `InvalidParams` | The full validation error JSON |
-| 401 | `Unauthorized` | "Rationo auth expired or missing. Run `rationo-mcp login`." |
-| 403 | `Forbidden` | "You do not own this entity." |
-| 404 | `NotFound` | "Entity {type}:{id} does not exist." |
-| 409 version | `Conflict` | Includes `current` and `your_version` |
-| 409 duplicate | `AlreadyExists` | Includes `existing` |
-| 422 | `InvalidParams` | Per-item bulk errors |
-| 429 | `RateLimited` | Includes `retry_after_seconds` |
-| 500+ | `InternalError` | "Rationo backend error. Try again in a moment." |
+| 400 | `invalid_params` | `details.fields` — `[{path, message}]` from the Zod issues |
+| 401 | `unauthorized` | Message says to re-authenticate (`RATIONO_AGENT_TOKEN`) and that a retry will not help |
+| 403 | `forbidden` | |
+| 404 | `not_found` | |
+| 409 (anything but a duplicate name) | `conflict` | `details.reason` + `current` / `your_version` when it is a version conflict |
+| 409 `duplicate` | `already_exists` | `details.existing` |
+| 422 | `invalid_params` | Per-item bulk errors in `details.fields` |
+| 429 | `rate_limited` | `details.retry_after_seconds` from the `Retry-After` header |
+| 500+ | `internal_error` | Fixed message; the 5xx body is never forwarded |
+| no response / timeout | `network_error` | |
 
-Secrets are stripped before mapping. The agent never sees `Authorization` headers, internal stack traces, or third-party API keys.
+Two codes have no REST counterpart: `confirmation_required` (the destructive-tool
+gate, §4) and `network_error`. Secrets are stripped before mapping — the agent
+never sees `Authorization` headers, internal stack traces, or third-party API keys.
 
 ## 8. Implementation choices
 
-- **Language:** TypeScript (matches the rest of the monorepo, reuses types from `@rationo/shared`).
-- **Transport:** stdio by default (works everywhere, no port management). HTTP+SSE for remote deployment.
-- **Package:** `@rationo/mcp`, lives in `packages/mcp/`, part of the npm workspace.
-- **Build:** bundled with `tsup` to a single executable, distributed via npm + standalone binary.
-- **Versioning:** the MCP server pins its own version, refuses to start if the connected REST API is a different major.
+- **Language:** TypeScript (matches the rest of the monorepo).
+- **Transport:** stdio only. An HTTP+SSE transport for remote deployment is not built.
+- **Package:** `@rationo/mcp`, lives in `packages/mcp/`, part of the npm workspace; the `rationo-mcp` bin runs `dist/index.js`.
+- **Build:** plain `tsc` (`tsconfig.build.json`) to `dist/`. No bundler, no standalone binary, not published to npm yet.
+- **Versioning:** the server reports its own version in `initialize`; there is no runtime check that the connected REST API matches a major version. API compatibility is by contract (`docs/llm-agent-contract.md` §13).
 
 ## 9. What the skill does, what MCP does — division of labor
 
