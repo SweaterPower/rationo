@@ -174,7 +174,8 @@ export default function PlannerPage() {
               </Link>
               <button
                 onClick={() => handleDelete(plan.id)}
-                className="mt-3 text-xs text-[var(--error)] opacity-0 group-hover:opacity-100 transition-opacity"
+                aria-label={`Delete ${plan.title ?? 'meal plan'} (moves it to Recently deleted)`}
+                className="mt-3 text-xs text-[var(--error-text)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
               >
                 Delete
               </button>

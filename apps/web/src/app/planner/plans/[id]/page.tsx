@@ -14,6 +14,7 @@ import {
 import { ErrorState } from '@/components/feedback/ErrorState';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { PlanDetailSkeleton } from '@/components/feedback/Skeleton';
+import { Modal } from '@/components/ui/Modal';
 
 const SLOT_ORDER: MealSlot[] = ['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2'];
 const SLOT_LABELS: Record<MealSlot, string> = {
@@ -55,6 +56,17 @@ function formatDay(iso: string): { weekday: string; day: string } {
     day: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }),
   };
 }
+
+/** "Breakfast · Dec 7" — what a screen reader hears for a grid cell. */
+function cellLabel(date: string, slot: MealSlot): string {
+  const f = formatDay(date);
+  return `${SLOT_LABELS[slot]} on ${f.day}`;
+}
+
+const TABS = [
+  { id: 'plan', label: 'Plan' },
+  { id: 'shopping', label: 'Shopping list' },
+] as const;
 
 export default function PlanDetailPage() {
   const params = useParams<{ id: string }>();
@@ -210,6 +222,9 @@ export default function PlanDetailPage() {
     else fail(res.error ?? 'Failed to delete plan', deletePlan);
   }
 
+  const closePicker = useCallback(() => setPicker(null), []);
+  const closeEditor = useCallback(() => setEditing(null), []);
+
   if (loading) {
     return (
       <div className="max-w-6xl mx-auto p-6">
@@ -249,7 +264,7 @@ export default function PlanDetailPage() {
         <div className="flex gap-2">
           <button
             onClick={deletePlan}
-            className="px-3 py-2 text-sm border border-[var(--border)] rounded-lg text-[var(--error)] hover:bg-red-50"
+            className="px-3 py-2 text-sm border border-[var(--border)] rounded-lg text-[var(--error-text)] hover:bg-red-50"
           >
             Delete plan
           </button>
@@ -273,274 +288,347 @@ export default function PlanDetailPage() {
         />
       )}
 
-      <div className="flex gap-1 border-b border-[var(--border)] mb-5">
-        {(['plan', 'shopping'] as const).map((t) => (
+      <div
+        role="tablist"
+        aria-label="Plan sections"
+        className="flex gap-1 border-b border-[var(--border)] mb-5"
+      >
+        {TABS.map((t) => (
           <button
-            key={t}
-            onClick={() => setTab(t)}
+            key={t.id}
+            role="tab"
+            id={`tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`panel-${t.id}`}
+            // Roving tabindex: Tab enters the tab strip once, arrows move within it.
+            tabIndex={tab === t.id ? 0 : -1}
+            onClick={() => setTab(t.id)}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+              e.preventDefault();
+              const next = tab === 'plan' ? 'shopping' : 'plan';
+              setTab(next);
+              document.getElementById(`tab-${next}`)?.focus();
+            }}
             className={`px-4 py-2 text-sm border-b-2 -mb-px ${
-              tab === t
+              tab === t.id
                 ? 'border-[var(--primary)] text-[var(--foreground)] font-medium'
                 : 'border-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
             }`}
           >
-            {t === 'plan' ? 'Plan' : `Shopping list (${shopping.length})`}
+            {t.id === 'plan' ? 'Plan' : `Shopping list (${shopping.length})`}
           </button>
         ))}
       </div>
 
-      {tab === 'plan' && (
-        <>
-          {plan.items.length === 0 && (
-            <div className="mb-4">
-              <EmptyState
-                icon="🍽"
-                title="This plan has no meals yet"
-                description={
-                  recipes.length === 0
-                    ? "You don't have any recipes to put in it yet — add one, then come back and fill the week."
-                    : 'Click any + cell in the grid below to drop a recipe into breakfast, lunch or dinner.'
-                }
-                action={
-                  recipes.length === 0
-                    ? { label: 'Add a recipe first', href: '/planner/recipes' }
-                    : undefined
-                }
-              />
-            </div>
-          )}
-          <div className="overflow-x-auto">
-            <table className="border-collapse">
-              <thead>
-                <tr>
-                  <th className="w-24 text-left p-2 text-xs font-medium text-[var(--muted-foreground)]">
-                    Meal
-                  </th>
-                  {dates.map((date) => {
-                    const f = formatDay(date);
-                    return (
-                      <th
-                        key={date}
-                        className="p-2 text-xs font-medium text-[var(--muted-foreground)] border border-[var(--border)] min-w-[140px]"
-                      >
-                        <div>{f.weekday}</div>
-                        <div className="font-normal">{f.day}</div>
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {SLOT_ORDER.map((slot) => (
-                  <tr key={slot}>
-                    <td className="p-2 text-sm font-medium text-[var(--muted-foreground)]">
-                      {SLOT_LABELS[slot]}
-                    </td>
+      <div
+        role="tabpanel"
+        id="panel-plan"
+        aria-labelledby="tab-plan"
+        hidden={tab !== 'plan'}
+        tabIndex={0}
+      >
+        {tab === 'plan' && (
+          <>
+            {plan.items.length === 0 && (
+              <div className="mb-4">
+                <EmptyState
+                  icon="🍽"
+                  title="This plan has no meals yet"
+                  description={
+                    recipes.length === 0
+                      ? "You don't have any recipes to put in it yet — add one, then come back and fill the week."
+                      : 'Click any + cell in the grid below to drop a recipe into breakfast, lunch or dinner.'
+                  }
+                  action={
+                    recipes.length === 0
+                      ? { label: 'Add a recipe first', href: '/planner/recipes' }
+                      : undefined
+                  }
+                />
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              {/* Meal slots × days: a real table so the column/row headers are announced. */}
+              <table className="border-collapse">
+                <caption className="sr-only">
+                  Meal plan grid. {plan.items.length} planned meals between {plan.startDate} and{' '}
+                  {plan.endDate}.
+                </caption>
+                <thead>
+                  <tr>
+                    <th
+                      scope="col"
+                      className="w-24 text-left p-2 text-xs font-medium text-[var(--muted-foreground)]"
+                    >
+                      Meal
+                    </th>
                     {dates.map((date) => {
-                      const item = itemsByCell.get(`${date}|${slot}`);
-                      const recipe = item ? recipeById.get(item.recipeId) : undefined;
+                      const f = formatDay(date);
                       return (
-                        <td
-                          key={`${date}-${slot}`}
-                          className="p-1 border border-[var(--border)] align-top h-[92px] min-w-[140px]"
+                        <th
+                          key={date}
+                          scope="col"
+                          className="p-2 text-xs font-medium text-[var(--muted-foreground)] border border-[var(--border)] min-w-[140px]"
                         >
-                          {item && recipe ? (
-                            <div className="group relative h-full rounded bg-[var(--muted)] p-2 text-xs">
-                              <p className="font-medium leading-snug pr-5">{recipe.title}</p>
-                              <div className="mt-1 flex items-center gap-1">
-                                <button
-                                  onClick={() => changeServings(item, -1)}
-                                  className="w-5 h-5 rounded border border-[var(--border)] bg-white leading-none"
-                                  aria-label="Fewer servings"
-                                >
-                                  −
-                                </button>
-                                <span className="min-w-[3.5rem] text-center">
-                                  {item.servingsPlanned} serv.
-                                </span>
-                                <button
-                                  onClick={() => changeServings(item, 1)}
-                                  className="w-5 h-5 rounded border border-[var(--border)] bg-white leading-none"
-                                  aria-label="More servings"
-                                >
-                                  +
-                                </button>
-                              </div>
-                              <button
-                                onClick={() => removeItem(item)}
-                                className="absolute top-1 right-1 w-5 h-5 rounded text-[var(--muted-foreground)] opacity-0 group-hover:opacity-100 hover:text-[var(--error)]"
-                                aria-label="Remove meal"
-                              >
-                                ✕
-                              </button>
-                              <button
-                                onClick={() => setEditing(item)}
-                                className="mt-1.5 text-[10px] text-[var(--primary)] opacity-0 group-hover:opacity-100"
-                              >
-                                move…
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => setPicker({ date, slot })}
-                              className="w-full h-full min-h-[76px] rounded border border-dashed border-[var(--border)] text-[var(--muted-foreground)] text-lg hover:border-[var(--primary)] hover:text-[var(--primary)]"
-                              aria-label={`Add meal to ${SLOT_LABELS[slot]} on ${date}`}
-                            >
-                              +
-                            </button>
-                          )}
-                        </td>
+                          <div>{f.weekday}</div>
+                          <div className="font-normal">{f.day}</div>
+                        </th>
                       );
                     })}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <p className="text-xs text-[var(--muted-foreground)] mt-3">
-            Click a free cell to add a recipe. Hover a planned meal to change servings, remove it,
-            or move it to another slot.
-          </p>
-        </>
-      )}
-
-      {tab === 'shopping' && (
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <p className="text-sm text-[var(--muted-foreground)]">
-              Built from the ingredients of every meal in this plan.
-            </p>
-            <button
-              onClick={regenerate}
-              className="px-3 py-2 text-sm bg-[var(--primary)] text-white rounded-lg hover:bg-[var(--primary-hover)]"
-            >
-              Rebuild from plan
-            </button>
-          </div>
-
-          {shopping.length === 0 ? (
-            <EmptyState
-              icon="🛒"
-              title="Shopping list is empty"
-              description="It is built from the ingredients of every meal in this plan. Add meals, then rebuild the list in one click."
-              action={{ label: 'Rebuild from plan', onClick: regenerate }}
-            />
-          ) : (
-            <div className="space-y-6">
-              {grouped.map(([category, items]) => (
-                <section key={category}>
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)] mb-2">
-                    {CATEGORY_LABELS[category] ?? category}
-                  </h3>
-                  <ul className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-lg overflow-hidden bg-[var(--card)]">
-                    {items.map((item) => (
-                      <li key={item.id} className="flex items-center gap-3 px-3 py-2 text-sm group">
-                        <input
-                          type="checkbox"
-                          checked={item.checked}
-                          onChange={() => toggleChecked(item)}
-                          className="w-4 h-4"
-                          aria-label={`Mark ${item.name} as bought`}
-                        />
-                        <span
-                          className={
-                            item.checked ? 'line-through text-[var(--muted-foreground)]' : ''
-                          }
-                        >
-                          {item.name}
-                        </span>
-                        <span className="ml-auto text-xs text-[var(--muted-foreground)]">
-                          {item.quantity ? `${Number(item.quantity)}` : ''}
-                          {item.unit ? ` ${item.unit}` : ''}
-                        </span>
-                        <button
-                          onClick={() => deleteShoppingItem(item)}
-                          className="text-xs text-[var(--error)] opacity-0 group-hover:opacity-100"
-                          aria-label={`Remove ${item.name}`}
-                        >
-                          ✕
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
+                </thead>
+                <tbody>
+                  {SLOT_ORDER.map((slot) => (
+                    <tr key={slot}>
+                      <th
+                        scope="row"
+                        className="p-2 text-sm font-medium text-[var(--muted-foreground)]"
+                      >
+                        {SLOT_LABELS[slot]}
+                      </th>
+                      {dates.map((date) => {
+                        const item = itemsByCell.get(`${date}|${slot}`);
+                        const recipe = item ? recipeById.get(item.recipeId) : undefined;
+                        return (
+                          <td
+                            key={`${date}-${slot}`}
+                            className="p-1 border border-[var(--border)] align-top h-[92px] min-w-[140px]"
+                          >
+                            {item && recipe ? (
+                              <div className="group relative h-full rounded bg-[var(--muted)] p-2 text-xs">
+                                <p className="font-medium leading-snug pr-6">{recipe.title}</p>
+                                <div className="mt-1 flex items-center gap-1">
+                                  <button
+                                    onClick={() => changeServings(item, -1)}
+                                    className="grid-cell w-7 h-7 rounded border border-[var(--border)] bg-white leading-none"
+                                    aria-label={`Fewer servings of ${recipe.title} (${cellLabel(date, slot)})`}
+                                  >
+                                    <span aria-hidden="true">−</span>
+                                  </button>
+                                  <span className="min-w-[3.5rem] text-center">
+                                    {item.servingsPlanned} serv.
+                                  </span>
+                                  <button
+                                    onClick={() => changeServings(item, 1)}
+                                    className="grid-cell w-7 h-7 rounded border border-[var(--border)] bg-white leading-none"
+                                    aria-label={`More servings of ${recipe.title} (${cellLabel(date, slot)})`}
+                                  >
+                                    <span aria-hidden="true">+</span>
+                                  </button>
+                                </div>
+                                <div className="mt-1.5 flex items-center gap-3">
+                                  <button
+                                    onClick={() => setEditing(item)}
+                                    className="grid-cell text-xs text-[var(--primary)] underline underline-offset-2 py-1"
+                                  >
+                                    Move…
+                                  </button>
+                                  <button
+                                    onClick={() => removeItem(item)}
+                                    className="grid-cell w-7 h-7 rounded text-[var(--muted-foreground)] hover:text-[var(--error-text)]"
+                                    aria-label={`Remove ${recipe.title} from ${cellLabel(date, slot)}`}
+                                  >
+                                    <span aria-hidden="true">✕</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => setPicker({ date, slot })}
+                                className="grid-cell w-full h-full min-h-[76px] rounded border border-dashed border-[var(--border)] text-[var(--muted-foreground)] text-lg hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                                aria-label={`Add a meal to ${cellLabel(date, slot)}`}
+                              >
+                                <span aria-hidden="true">+</span>
+                              </button>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          )}
-        </div>
-      )}
+
+            <p className="text-xs text-[var(--muted-foreground)] mt-3">
+              Press a free cell to add a recipe. Inside a planned meal you can change servings, move
+              it to another slot, or remove it — those controls are buttons, so Tab reaches them
+              too.
+            </p>
+          </>
+        )}
+      </div>
+
+      <div
+        role="tabpanel"
+        id="panel-shopping"
+        aria-labelledby="tab-shopping"
+        hidden={tab !== 'shopping'}
+        tabIndex={0}
+      >
+        {tab === 'shopping' && (
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <p className="text-sm text-[var(--muted-foreground)]">
+                Built from the ingredients of every meal in this plan.
+              </p>
+              <button
+                onClick={regenerate}
+                className="px-3 py-2 text-sm bg-[var(--primary)] text-white rounded-lg hover:bg-[var(--primary-hover)]"
+              >
+                Rebuild from plan
+              </button>
+            </div>
+
+            {shopping.length === 0 ? (
+              <EmptyState
+                icon="🛒"
+                title="Shopping list is empty"
+                description="It is built from the ingredients of every meal in this plan. Add meals, then rebuild the list in one click."
+                action={{ label: 'Rebuild from plan', onClick: regenerate }}
+              />
+            ) : (
+              <div className="space-y-6">
+                {grouped.map(([category, items]) => (
+                  <section key={category} aria-labelledby={`shopping-${category}`}>
+                    <h3
+                      id={`shopping-${category}`}
+                      className="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)] mb-2"
+                    >
+                      {CATEGORY_LABELS[category] ?? category}
+                    </h3>
+                    <ul className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-lg overflow-hidden bg-[var(--card)]">
+                      {items.map((item) => (
+                        <li
+                          key={item.id}
+                          className="flex items-center gap-3 px-3 py-2 text-sm group"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={item.checked}
+                            onChange={() => toggleChecked(item)}
+                            className="w-4 h-4"
+                            aria-label={`Mark ${item.name} as bought`}
+                          />
+                          <span
+                            className={
+                              item.checked ? 'line-through text-[var(--muted-foreground)]' : ''
+                            }
+                          >
+                            {item.name}
+                          </span>
+                          <span className="ml-auto text-xs text-[var(--muted-foreground)]">
+                            {item.quantity ? `${Number(item.quantity)}` : ''}
+                            {item.unit ? ` ${item.unit}` : ''}
+                          </span>
+                          <button
+                            onClick={() => deleteShoppingItem(item)}
+                            className="w-7 h-7 rounded text-xs text-[var(--error-text)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                            aria-label={`Remove ${item.name} from the shopping list`}
+                          >
+                            <span aria-hidden="true">✕</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Recipe picker */}
       {picker && (
-        <div
-          className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center p-4"
-          onClick={() => setPicker(null)}
-        >
-          <div
-            className="bg-white rounded-xl shadow-xl max-w-lg w-full max-h-[70vh] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-4 border-b border-[var(--border)]">
-              <h3 className="font-semibold">
-                Add to {SLOT_LABELS[picker.slot]} · {picker.date}
-              </h3>
-            </div>
-            <div className="overflow-y-auto p-2">
-              {recipes.length === 0 ? (
-                <div className="p-4 text-sm text-[var(--muted-foreground)]">
-                  <p>
-                    You have no recipes in your library yet, so there is nothing to put in this
-                    slot.
-                  </p>
-                  <Link
-                    href="/planner/recipes"
-                    className="inline-block mt-2 text-[var(--primary)] underline"
-                  >
-                    Add a recipe
-                  </Link>
-                </div>
-              ) : (
-                <ul>
-                  {recipes.map((r) => (
-                    <li key={r.id}>
-                      <button
-                        onClick={() => assignRecipe(r.id)}
-                        className="w-full text-left px-3 py-2 rounded hover:bg-[var(--muted)] text-sm"
-                      >
-                        <span className="font-medium">{r.title}</span>
-                        <span className="text-xs text-[var(--muted-foreground)] ml-2">
-                          {r.servings ? `${r.servings} servings` : ''}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div className="p-3 border-t border-[var(--border)] text-right">
+        <Modal
+          labelledBy="picker-title"
+          onClose={closePicker}
+          panelClassName="max-w-lg"
+          footer={
+            <div className="text-right">
               <button
-                onClick={() => setPicker(null)}
+                onClick={closePicker}
                 className="px-4 py-2 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)]"
               >
                 Cancel
               </button>
             </div>
+          }
+        >
+          <div className="p-4 border-b border-[var(--border)]">
+            <h2 id="picker-title" className="font-semibold">
+              Add to {SLOT_LABELS[picker.slot]} · {picker.date}
+            </h2>
           </div>
-        </div>
+          <div className="p-2">
+            {recipes.length === 0 ? (
+              <div className="p-4 text-sm text-[var(--muted-foreground)]">
+                <p>
+                  You have no recipes in your library yet, so there is nothing to put in this slot.
+                </p>
+                <Link
+                  href="/planner/recipes"
+                  className="inline-block mt-2 text-[var(--primary)] underline"
+                >
+                  Add a recipe
+                </Link>
+              </div>
+            ) : (
+              <ul aria-labelledby="picker-title">
+                {recipes.map((r) => (
+                  <li key={r.id}>
+                    <button
+                      onClick={() => assignRecipe(r.id)}
+                      className="w-full text-left px-3 py-2 rounded hover:bg-[var(--muted)] text-sm"
+                      aria-label={`Add ${r.title} to ${cellLabel(picker.date, picker.slot)}`}
+                    >
+                      <span className="font-medium" aria-hidden="true">
+                        {r.title}
+                      </span>
+                      <span
+                        className="text-xs text-[var(--muted-foreground)] ml-2"
+                        aria-hidden="true"
+                      >
+                        {r.servings ? `${r.servings} servings` : ''}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </Modal>
       )}
 
       {/* Move dialog */}
       {editing && (
-        <div
-          className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center p-4"
-          onClick={() => setEditing(null)}
+        <Modal
+          labelledBy="move-title"
+          onClose={closeEditor}
+          panelClassName="max-w-md"
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={closeEditor}
+                className="px-4 py-2 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)]"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => moveItem(editing, { date: editing.date, slot: editing.mealSlot })}
+                className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm hover:bg-[var(--primary-hover)]"
+              >
+                Move here
+              </button>
+            </div>
+          }
         >
-          <div
-            className="bg-white rounded-xl shadow-xl max-w-md w-full p-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="font-semibold mb-1">Move meal</h3>
+          <div className="p-5">
+            <h2 id="move-title" className="font-semibold mb-1">
+              Move meal
+            </h2>
             <p className="text-sm text-[var(--muted-foreground)] mb-4">
               {recipeById.get(editing.recipeId)?.title}
             </p>
@@ -574,23 +662,8 @@ export default function PlanDetailPage() {
                 ))}
               </select>
             </label>
-
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setEditing(null)}
-                className="px-4 py-2 border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--muted)]"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => moveItem(editing, { date: editing.date, slot: editing.mealSlot })}
-                className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm hover:bg-[var(--primary-hover)]"
-              >
-                Move here
-              </button>
-            </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

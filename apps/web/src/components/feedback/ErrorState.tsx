@@ -39,7 +39,7 @@ export function ErrorState({
         className="mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm flex flex-wrap items-start gap-3"
       >
         <div className="min-w-0 flex-1">
-          <p className="font-medium text-[var(--error)]">{title}</p>
+          <p className="font-medium text-[var(--error-text)]">{title}</p>
           <p className="text-[var(--muted-foreground)] mt-0.5">{message}</p>
         </div>
         <div className="shrink-0 flex items-center gap-2">

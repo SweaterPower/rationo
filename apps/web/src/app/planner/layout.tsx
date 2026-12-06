@@ -14,6 +14,14 @@ export default function PlannerLayout({ children }: { children: React.ReactNode 
 
   return (
     <div className="flex h-screen overflow-hidden">
+      {/* First tab stop: keyboard users can jump past the sidebar. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:px-3 focus:py-2 focus:bg-white focus:rounded focus:border focus:border-[var(--border)] focus:text-sm"
+      >
+        Skip to main content
+      </a>
+
       <aside className="w-60 border-r border-[var(--border)] bg-[var(--muted)] flex flex-col">
         <div className="p-4 border-b border-[var(--border)]">
           <Link href="/planner" className="text-lg font-bold">
@@ -22,7 +30,7 @@ export default function PlannerLayout({ children }: { children: React.ReactNode 
           <p className="text-xs text-[var(--muted-foreground)] mt-1">Meal planner</p>
         </div>
 
-        <nav className="p-3 space-y-1 flex-1">
+        <nav aria-label="Main" className="p-3 space-y-1 flex-1">
           {NAV.map((item) => {
             const active =
               item.href === '/planner'
@@ -32,13 +40,17 @@ export default function PlannerLayout({ children }: { children: React.ReactNode 
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={active ? 'page' : undefined}
                 className={`block text-sm px-3 py-2 rounded ${
                   active
                     ? 'bg-white font-medium text-[var(--foreground)] shadow-sm'
                     : 'text-[var(--muted-foreground)] hover:bg-white'
                 }`}
               >
-                <span className="mr-2">{item.icon}</span>
+                {/* The emoji is decoration: the label already names the link. */}
+                <span className="mr-2" aria-hidden="true">
+                  {item.icon}
+                </span>
                 {item.label}
               </Link>
             );
@@ -46,16 +58,24 @@ export default function PlannerLayout({ children }: { children: React.ReactNode 
         </nav>
 
         <div className="border-t border-[var(--border)] p-3 space-y-1">
-          <Link
-            href="/profile"
-            className="block text-sm px-3 py-2 rounded text-[var(--muted-foreground)] hover:bg-white"
-          >
-            ⚙ Profile
-          </Link>
+          <nav aria-label="Account">
+            <Link
+              href="/profile"
+              aria-current={pathname.startsWith('/profile') ? 'page' : undefined}
+              className="block text-sm px-3 py-2 rounded text-[var(--muted-foreground)] hover:bg-white"
+            >
+              <span className="mr-2" aria-hidden="true">
+                ⚙
+              </span>
+              Profile
+            </Link>
+          </nav>
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto">{children}</main>
+      <main id="main-content" className="flex-1 overflow-y-auto">
+        {children}
+      </main>
     </div>
   );
 }

@@ -58,6 +58,10 @@ export default function DeletedPlansPage() {
 
       {error && <ErrorState variant="inline" title="That didn't work" error={error} />}
 
+      <div aria-live="polite" className="sr-only">
+        {restoring ? 'Restoring the plan…' : ''}
+      </div>
+
       {loading ? (
         <DeletedPlansSkeleton />
       ) : loadError ? (
@@ -97,6 +101,7 @@ export default function DeletedPlansPage() {
                 <button
                   onClick={() => handleRestore(plan.id)}
                   disabled={restoring === plan.id}
+                  aria-label={`Restore ${plan.title ?? 'meal plan'}`}
                   className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm hover:bg-[var(--primary-hover)] disabled:opacity-50"
                 >
                   {restoring === plan.id ? 'Restoring…' : 'Restore'}

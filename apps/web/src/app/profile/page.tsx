@@ -31,6 +31,9 @@ const CUISINE_OPTIONS = [
   'Middle Eastern',
 ];
 
+const CHIP_ON = 'bg-[var(--primary)] text-white border-[var(--primary)]';
+const CHIP_OFF = 'border-[var(--border)] hover:bg-[var(--muted)]';
+
 export default function ProfilePage() {
   const [dietaryRestrictions, setDietaryRestrictions] = useState<string[]>([]);
   const [allergies, setAllergies] = useState<string[]>([]);
@@ -79,6 +82,7 @@ export default function ProfilePage() {
   const handleSave = async () => {
     setSaving(true);
     setError(null);
+    setSuccessMsg(null);
     const res = await api.updateProfile({
       dietaryRestrictions: dietaryRestrictions,
       allergies,
@@ -100,65 +104,76 @@ export default function ProfilePage() {
       <h1 className="text-2xl font-bold mb-6">Profile</h1>
 
       <section className="space-y-6">
-        {/* Dietary Restrictions */}
-        <div>
-          <label className="block text-sm font-semibold mb-2">Dietary Restrictions</label>
+        {/* Dietary Restrictions — a group of toggles, so a fieldset/legend pair
+            names it for screen readers (a <label> cannot label a row of buttons). */}
+        <fieldset>
+          <legend className="block text-sm font-semibold mb-2">Dietary Restrictions</legend>
           <div className="flex flex-wrap gap-2">
-            {DIETARY_OPTIONS.map((opt) => (
-              <button
-                key={opt}
-                onClick={() => toggleDietary(opt)}
-                className={`px-3 py-1 rounded-full text-xs border transition-colors ${
-                  dietaryRestrictions.includes(opt)
-                    ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
-                    : 'border-[var(--border)] hover:bg-[var(--muted)]'
-                }`}
-              >
-                {opt}
-              </button>
-            ))}
+            {DIETARY_OPTIONS.map((opt) => {
+              const on = dietaryRestrictions.includes(opt);
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggleDietary(opt)}
+                  className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
+                    on ? CHIP_ON : CHIP_OFF
+                  }`}
+                >
+                  {opt}
+                </button>
+              );
+            })}
           </div>
-        </div>
+        </fieldset>
 
         {/* Preferred Cuisines */}
-        <div>
-          <label className="block text-sm font-semibold mb-2">Preferred Cuisines</label>
+        <fieldset>
+          <legend className="block text-sm font-semibold mb-2">Preferred Cuisines</legend>
           <div className="flex flex-wrap gap-2">
-            {CUISINE_OPTIONS.map((c) => (
-              <button
-                key={c}
-                onClick={() => toggleCuisine(c)}
-                className={`px-3 py-1 rounded-full text-xs border transition-colors ${
-                  cuisines.includes(c)
-                    ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
-                    : 'border-[var(--border)] hover:bg-[var(--muted)]'
-                }`}
-              >
-                {c}
-              </button>
-            ))}
+            {CUISINE_OPTIONS.map((c) => {
+              const on = cuisines.includes(c);
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggleCuisine(c)}
+                  className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
+                    on ? CHIP_ON : CHIP_OFF
+                  }`}
+                >
+                  {c}
+                </button>
+              );
+            })}
           </div>
-        </div>
+        </fieldset>
 
         {/* Allergies */}
         <div>
-          <label className="block text-sm font-semibold mb-2">Allergies</label>
-          <div className="flex flex-wrap gap-2 mb-2">
+          <h2 id="allergies-label" className="text-sm font-semibold mb-2">
+            Allergies
+          </h2>
+          <ul aria-labelledby="allergies-label" className="flex flex-wrap gap-2 mb-2">
             {allergies.map((a, i) => (
-              <span
-                key={i}
+              <li
+                key={`${a}-${i}`}
                 className="px-2 py-1 bg-red-50 text-red-700 rounded text-xs flex items-center gap-1"
               >
                 {a}
                 <button
+                  type="button"
                   onClick={() => setAllergies((prev) => prev.filter((_, j) => j !== i))}
-                  className="hover:font-bold"
+                  className="w-5 h-5 rounded leading-none hover:font-bold"
+                  aria-label={`Remove allergy ${a}`}
                 >
-                  ×
+                  <span aria-hidden="true">×</span>
                 </button>
-              </span>
+              </li>
             ))}
-          </div>
+          </ul>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -169,7 +184,11 @@ export default function ProfilePage() {
             }}
             className="flex gap-2"
           >
+            <label htmlFor="allergy-input" className="sr-only">
+              Add an allergy
+            </label>
             <input
+              id="allergy-input"
               type="text"
               value={allergyInput}
               onChange={(e) => setAllergyInput(e.target.value)}
@@ -187,23 +206,27 @@ export default function ProfilePage() {
 
         {/* Disliked Ingredients */}
         <div>
-          <label className="block text-sm font-semibold mb-2">Disliked Ingredients</label>
-          <div className="flex flex-wrap gap-2 mb-2">
+          <h2 id="disliked-label" className="text-sm font-semibold mb-2">
+            Disliked Ingredients
+          </h2>
+          <ul aria-labelledby="disliked-label" className="flex flex-wrap gap-2 mb-2">
             {disliked.map((d, i) => (
-              <span
-                key={i}
+              <li
+                key={`${d}-${i}`}
                 className="px-2 py-1 bg-yellow-50 text-yellow-700 rounded text-xs flex items-center gap-1"
               >
                 {d}
                 <button
+                  type="button"
                   onClick={() => setDisliked((prev) => prev.filter((_, j) => j !== i))}
-                  className="hover:font-bold"
+                  className="w-5 h-5 rounded leading-none hover:font-bold"
+                  aria-label={`Remove disliked ingredient ${d}`}
                 >
-                  ×
+                  <span aria-hidden="true">×</span>
                 </button>
-              </span>
+              </li>
             ))}
-          </div>
+          </ul>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -214,7 +237,11 @@ export default function ProfilePage() {
             }}
             className="flex gap-2"
           >
+            <label htmlFor="disliked-input" className="sr-only">
+              Add a disliked ingredient
+            </label>
             <input
+              id="disliked-input"
               type="text"
               value={dislikedInput}
               onChange={(e) => setDislikedInput(e.target.value)}
@@ -233,8 +260,11 @@ export default function ProfilePage() {
         {/* Targets */}
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-semibold mb-1">Daily Calorie Target</label>
+            <label htmlFor="calorie-target" className="block text-sm font-semibold mb-1">
+              Daily Calorie Target
+            </label>
             <input
+              id="calorie-target"
               type="number"
               value={calorieTarget}
               onChange={(e) => setCalorieTarget(e.target.value ? Number(e.target.value) : '')}
@@ -243,8 +273,11 @@ export default function ProfilePage() {
             />
           </div>
           <div>
-            <label className="block text-sm font-semibold mb-1">Meals Per Day</label>
+            <label htmlFor="meals-per-day" className="block text-sm font-semibold mb-1">
+              Meals Per Day
+            </label>
             <select
+              id="meals-per-day"
               value={mealsPerDay}
               onChange={(e) => setMealsPerDay(Number(e.target.value))}
               className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm"
@@ -259,12 +292,15 @@ export default function ProfilePage() {
         </div>
 
         {/* Macro Split */}
-        <div>
-          <label className="block text-sm font-semibold mb-2">Macro Split (%)</label>
+        <fieldset>
+          <legend className="block text-sm font-semibold mb-2">Macro Split (%)</legend>
           <div className="grid grid-cols-3 gap-4">
             <div>
-              <label className="text-xs text-[var(--muted-foreground)]">Protein</label>
+              <label htmlFor="protein-pct" className="text-xs text-[var(--muted-foreground)]">
+                Protein
+              </label>
               <input
+                id="protein-pct"
                 type="number"
                 value={proteinPct}
                 onChange={(e) => setProteinPct(e.target.value ? Number(e.target.value) : '')}
@@ -272,8 +308,11 @@ export default function ProfilePage() {
               />
             </div>
             <div>
-              <label className="text-xs text-[var(--muted-foreground)]">Fat</label>
+              <label htmlFor="fat-pct" className="text-xs text-[var(--muted-foreground)]">
+                Fat
+              </label>
               <input
+                id="fat-pct"
                 type="number"
                 value={fatPct}
                 onChange={(e) => setFatPct(e.target.value ? Number(e.target.value) : '')}
@@ -281,8 +320,11 @@ export default function ProfilePage() {
               />
             </div>
             <div>
-              <label className="text-xs text-[var(--muted-foreground)]">Carbs</label>
+              <label htmlFor="carb-pct" className="text-xs text-[var(--muted-foreground)]">
+                Carbs
+              </label>
               <input
+                id="carb-pct"
                 type="number"
                 value={carbPct}
                 onChange={(e) => setCarbPct(e.target.value ? Number(e.target.value) : '')}
@@ -290,12 +332,19 @@ export default function ProfilePage() {
               />
             </div>
           </div>
-        </div>
+        </fieldset>
 
-        {successMsg && (
-          <div className="text-sm p-3 rounded bg-green-50 text-green-700">{successMsg}</div>
-        )}
-        {error && <div className="text-sm p-3 rounded bg-red-50 text-red-700">{error}</div>}
+        {/* Status messages are announced, not just painted. */}
+        <div aria-live="polite" aria-atomic="true">
+          {successMsg && (
+            <div className="text-sm p-3 rounded bg-green-50 text-green-700">{successMsg}</div>
+          )}
+          {error && (
+            <div role="alert" className="text-sm p-3 rounded bg-red-50 text-red-700">
+              {error}
+            </div>
+          )}
+        </div>
 
         <button
           onClick={handleSave}

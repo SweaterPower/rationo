@@ -131,7 +131,7 @@ export default function RecipesPage() {
           onClick={startCreate}
           className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm hover:bg-[var(--primary-hover)]"
         >
-          + New recipe
+          <span aria-hidden="true">+</span> New recipe
         </button>
       </div>
 
@@ -148,6 +148,7 @@ export default function RecipesPage() {
         <form
           onSubmit={handleSubmit}
           className="border border-[var(--border)] rounded-xl p-5 mb-8 bg-[var(--card)]"
+          aria-label={form.id ? 'Edit recipe' : 'New recipe'}
         >
           <h2 className="font-semibold mb-3">{form.id ? 'Edit recipe' : 'New recipe'}</h2>
 
@@ -286,10 +287,18 @@ export default function RecipesPage() {
               )}
 
               <div className="flex gap-3 mt-3 text-xs">
-                <button onClick={() => startEdit(recipe)} className="text-[var(--primary)]">
+                <button
+                  onClick={() => startEdit(recipe)}
+                  aria-label={`Edit ${recipe.title}`}
+                  className="text-[var(--primary)]"
+                >
                   Edit
                 </button>
-                <button onClick={() => handleDelete(recipe)} className="text-[var(--error)]">
+                <button
+                  onClick={() => handleDelete(recipe)}
+                  aria-label={`Delete ${recipe.title}`}
+                  className="text-[var(--error-text)]"
+                >
                   Delete
                 </button>
               </div>

@@ -11,6 +11,8 @@
   --success: #16a34a;
   --warning: #d97706;
   --error: #dc2626;
+  /* Red that is dark enough for text on the tinted `red-50` panels. */
+  --error-text: #b91c1c;
   --card: #ffffff;
   --card-border: #e5e7eb;
 }
@@ -21,4 +23,29 @@ body {
   color: var(--foreground);
   margin: 0;
   padding: 0;
+}
+
+/*
+ * Keyboard focus must be visible everywhere. Most controls here are styled with
+ * borders and background hover only, so without this rule a keyboard user has
+ * no idea where they are. `:focus-visible` keeps the mouse experience clean.
+ */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* The grid is a dense table of buttons — a stronger ring is easier to follow. */
+.grid-cell:focus-visible {
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

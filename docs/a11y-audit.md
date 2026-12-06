@@ -1,0 +1,133 @@
+# Accessibility audit — web app
+
+Scope: `/planner`, `/planner/plans/[id]`, `/planner/recipes`, `/planner/deleted`,
+`/profile`, plus the shared shell, the auth placeholder pages and the feedback
+components. Reviewed against WCAG 2.2 AA. Everything under **Fixed** is in this
+commit; **Left as is** records what was checked and deliberately not changed.
+
+Checked by: reading the markup, computing every text/background pair instead of
+eyeballing it, and then driving the real app in headless Chrome — tab order,
+keyboard operation of the grid, dialogs and tabs, and the accessibility tree
+(19 live checks).
+
+## What was wrong
+
+The screens were usable with a mouse and hostile to everything else. The worst
+offenders were controls that only existed on hover (`opacity-0 group-hover:…`):
+a keyboard user could tab to them and see nothing, and a touch user could not
+reach them at all. On the plan grid the per-meal buttons lived inside a
+mouse-only `group`, so servings, "move" and "remove" were effectively invisible
+unless a pointer was over the cell.
+
+## Fixed
+
+### Names for icon-only controls
+
+| Where | Before | Now |
+|-------|--------|-----|
+| Plan grid, servings `−` / `+` | `aria-label="Fewer servings"` on every cell — 35 identical names | `Fewer servings of <recipe> (Breakfast on Dec 8)` |
+| Plan grid, remove meal `✕` | "Remove meal", no context | `Remove <recipe> from <slot> on <date>` |
+| Plan grid, "move…" | none, and hidden behind hover | real button, `Move…`, focusable |
+| Shopping list, remove `✕` | label without category context | `Remove <item> from the shopping list` |
+| Planner cards, Delete | no name on the action itself | `Delete <plan title> (moves it to Recently deleted)` |
+| Recipes cards, Edit/Delete | same name on every card | `Edit <recipe>` / `Delete <recipe>` |
+| Recently deleted, Restore | "Restore" ×17 | `Restore <plan title>` |
+| Sidebar / profile emoji, `+`/`−`/`✕`/`×` glyphs | announced as text | `aria-hidden="true"`, the label carries the meaning |
+
+### Keyboard reachability
+
+- Hover-only controls now also appear on `:focus-visible` (planner Delete,
+  shopping remove, meal remove). The plan grid no longer hides "Move…" and
+  "✕" behind the `group` hover — they are always there, so Tab finds them.
+- Icon hit areas on the grid went from 20×20 to 28×28 px (WCAG 2.2 target size),
+  and the grid buttons have a 2 px focus ring with a tighter offset so the
+  focused cell is easy to follow across 35 cells.
+- A **skip link** is the first tab stop on every planner screen; it jumps to
+  `<main id="main-content">`. The sidebar is two labelled `<nav>` landmarks
+  ("Main", "Account") and the active item is marked `aria-current="page"`.
+- Visible focus everywhere: one global `:focus-visible` rule (2 px primary
+  outline, 2 px offset) instead of relying on the browser default, which was
+  invisible on the bordered inputs and white-on-white sidebar.
+- `prefers-reduced-motion` now turns off the pulse/transition animations.
+
+### Dialogs (recipe picker, "move meal")
+
+Both were clickable `<div>`s: no role, no name, Escape did nothing, focus stayed
+on the page behind, and Tab walked out of them. New `components/ui/Modal.tsx`:
+
+- `role="dialog"`, `aria-modal="true"`, `aria-labelledby` pointing at the real
+  heading; the picker heading is now `<h2 id="picker-title">`, so the page has a
+  sane heading order.
+- Focus moves inside on open, Tab/Shift+Tab are trapped, Escape and the backdrop
+  close it, and focus returns to the cell that opened it.
+
+### Plan detail structure
+
+- The week grid is now a real `<table>` with a `<caption class="sr-only">` and
+  `scope="col"` / `scope="row"` headers, so a screen reader announces
+  "Breakfast, Dec 8" instead of a flat run of buttons.
+- The Plan / Shopping switch was two buttons with no semantics. It is now
+  `role="tablist"` + `role="tab"` + `role="tabpanel"`, with `aria-selected`,
+  `aria-controls`, roving tabindex and Left/Right arrow keys.
+- The help text promised "hover a planned meal" — it now says the controls are
+  buttons reachable with Tab.
+
+### Profile form
+
+- Section titles were `<label>`s with no `for`, floating over groups of buttons;
+  they are now `<fieldset>` + `<legend>` (dietary, cuisines, macros) or `<h2>`
+  with `aria-labelledby` (allergies, dislikes).
+- Toggle chips expose `aria-pressed` — colour alone no longer carries "selected".
+- Text inputs and selects got `id` + `htmlFor`; the two "add a chip" inputs got
+  `sr-only` labels instead of relying on placeholder text.
+- Save result is announced through `aria-live="polite"` (success) and
+  `role="alert"` (failure), and the save error is cleared when retrying.
+
+### Contrast
+
+Measured, not guessed (relative luminance, WCAG formula):
+
+| Pair | Ratio | AA |
+|------|-------|----|
+| foreground `#171717` on white | 17.9 | pass |
+| muted `#6b7280` on white / on `#f9fafb` | 4.83 / 4.63 | pass |
+| white on primary `#2563eb` | 5.17 | pass |
+| white on primary-hover `#1d4ed8` | 6.70 | pass |
+| primary `#2563eb` on muted sidebar | 4.95 | pass |
+| **error `#dc2626` on red-50 `#fef2f2`** | **4.41** | **fail** → fixed |
+
+The brand red is fine as a border and on white, but 4.41 is below 4.5 for text
+on the tinted error panel. Added `--error-text: #b91c1c` (5.91 on `#fef2f2`,
+7.5 on white) and switched every place that used the red for *text* — inline
+error titles, card Delete links, the destructive buttons — while keeping
+`--error` for borders and the remove glyph. The auth placeholder's
+`text-red-600` (3.9 on white) became `text-red-700`.
+
+### Auth placeholder pages
+
+Labels were visually adjacent but not associated. Email/name/password now have
+`id` + `htmlFor` and `autocomplete`, and the sign-in error is `role="alert"`.
+
+## Left as is (checked, no change)
+
+- **Table layout, no focus trap on page level.** Nothing else needed it.
+- **Yellow dislike chips** (`#ca8a04`-ish on `#fefce8`): `yellow-700` measures
+  4.76, passes for the small text used.
+- **SR-only skeleton loaders** already announce once via `role="status"` +
+  `aria-busy` from R-5.3; untouched.
+- **Brand red on white** stays as an icon/border colour (4.83); only body text
+  needed the darker token.
+- **Density of the grid.** 35 focus stops is a lot, but the alternative
+  (a roving-tabindex grid with arrow keys) changes how the screen is operated;
+  out of scope for an audit pass and worth its own task if it turns out to be
+  painful in real use.
+
+## How this is kept from regressing
+
+`apps/web/src/a11y.test.ts` — 25 checks: no `<button>` without a name, every
+hover-revealed control also has a `focus-visible` counterpart, skip link and
+`aria-current` present, tablist/table/dialog patterns intact, profile fields
+labelled, and the contrast table above recomputed from `globals.css`. I verified
+it fails on a real regression: removing `focus-visible:opacity-100` from the
+planner delete button, dropping `aria-modal`, or lightening
+`--muted-foreground` to `#9ca3af` each turn 1–2 checks red.
