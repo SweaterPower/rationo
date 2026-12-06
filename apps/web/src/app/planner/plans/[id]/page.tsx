@@ -80,6 +80,11 @@ export default function PlanDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<'plan' | 'shopping'>('plan');
+  // Cell ("date|slot") that should get focus after the next plan refresh. The
+  // trigger that opened a dialog is often gone by then (the recipe button in
+  // the picker, the Move… button of a meal that moved), so the page focuses the
+  // cell that now holds the meal instead of leaving focus on <body>.
+  const [focusCell, setFocusCell] = useState<string | null>(null);
   // What "Try again" should repeat: the last action that failed, not just a
   // dismiss of the banner.
   const [retryAction, setRetryAction] = useState<(() => void) | null>(null);
@@ -113,6 +118,15 @@ export default function PlanDetailPage() {
     load();
   }, [load]);
 
+  useEffect(() => {
+    if (!focusCell) return;
+    const cell = document.querySelector<HTMLElement>(`[data-cell="${focusCell}"]`);
+    // The meal's own controls when the cell is filled, the "+" cell otherwise.
+    const target = cell?.querySelector<HTMLElement>('button, a[href]') ?? null;
+    target?.focus();
+    setFocusCell(null);
+  }, [focusCell, plan]);
+
   const dates = useMemo(() => (plan ? datesBetween(plan.startDate, plan.endDate) : []), [plan]);
 
   const itemsByCell = useMemo(() => {
@@ -141,8 +155,10 @@ export default function PlanDetailPage() {
       fail(res.error ?? 'Failed to add meal', () => assignRecipe(recipeId));
       return;
     }
+    const cell = `${picker.date}|${picker.slot}`;
     setPicker(null);
     await refreshAll();
+    setFocusCell(cell);
   }
 
   async function refreshAll() {
@@ -161,6 +177,9 @@ export default function PlanDetailPage() {
       return;
     }
     await refreshAll();
+    // The remove button did not survive the refresh; keep the keyboard user in
+    // the same cell (now its "+" button) instead of dropping focus to <body>.
+    setFocusCell(`${item.date}|${item.mealSlot}`);
   }
 
   async function changeServings(item: PlannerPlanItem, delta: number) {
@@ -176,7 +195,12 @@ export default function PlanDetailPage() {
 
   async function moveItem(item: PlannerPlanItem, target: { date: string; slot: MealSlot }) {
     setEditing(null);
-    if (item.date === target.date && item.mealSlot === target.slot) return;
+    // Compare with where the meal actually is, not with `item`: the dialog edits
+    // a copy of it, so `item.date`/`item.mealSlot` are already the new values by
+    // the time "Move here" runs — the old check compared the target with itself
+    // and every move was a silent no-op.
+    const current = plan?.items.find((i) => i.id === item.id);
+    if (current && current.date === target.date && current.mealSlot === target.slot) return;
     const occupied = itemsByCell.get(`${target.date}|${target.slot}`);
     if (occupied) {
       fail('That slot is already taken — remove the other meal first.');
@@ -191,6 +215,7 @@ export default function PlanDetailPage() {
       return;
     }
     await refreshAll();
+    setFocusCell(`${target.date}|${target.slot}`);
   }
 
   async function regenerate() {
@@ -393,6 +418,7 @@ export default function PlanDetailPage() {
                         return (
                           <td
                             key={`${date}-${slot}`}
+                            data-cell={`${date}|${slot}`}
                             className="p-1 border border-[var(--border)] align-top h-[92px] min-w-[140px]"
                           >
                             {item && recipe ? (

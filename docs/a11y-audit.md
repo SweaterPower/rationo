@@ -59,7 +59,29 @@ on the page behind, and Tab walked out of them. New `components/ui/Modal.tsx`:
   heading; the picker heading is now `<h2 id="picker-title">`, so the page has a
   sane heading order.
 - Focus moves inside on open, Tab/Shift+Tab are trapped, Escape and the backdrop
-  close it, and focus returns to the cell that opened it.
+  close it.
+- The panel is capped at 85vh and its body always scrolls inside that cap
+  (`min-h-0 overflow-y-auto`; there is no opt-in flag any more). Capping the
+  panel while only long lists opted into scrolling pushed the tail of the list
+  and the footer bar past the panel edge, where nothing could scroll them back:
+  the page behind the dialog does not scroll, so those buttons could be tabbed
+  to but never seen. Checked at 720 / 660 / 600 px window height — the panel
+  stays inside the window, the Cancel button is inside the panel, and the last
+  of 16 recipes is reachable by scrolling the list.
+- Focus comes back to a *live* control. The trigger (a recipe row, a Move…
+  button) is part of the markup the dialog replaces, so it can be detached by
+  the time the dialog closes; focusing a detached node silently drops focus to
+  `<body>`. `Modal` now skips detached triggers (`isConnected`), and the plan
+  screen — which knows what replaced the trigger — moves focus to the grid cell
+  that now holds the meal (`data-cell`, then the meal's own controls). Checked
+  by keyboard: pick a recipe with Enter, move a meal, remove a meal — focus
+  lands in that cell each time; Escape still returns to the "+" that opened the
+  picker.
+- This also uncovered a separate bug in the move dialog, now fixed: "Move here"
+  compared the target slot with the copy of the meal the dialog had already
+  edited, so the check "did anything change" was comparing the target with
+  itself and every move was a silent no-op. It now compares against the meal's
+  saved position.
 
 ### Plan detail structure
 
@@ -98,7 +120,7 @@ Measured, not guessed (relative luminance, WCAG formula):
 
 The brand red is fine as a border and on white, but 4.41 is below 4.5 for text
 on the tinted error panel. Added `--error-text: #b91c1c` (5.91 on `#fef2f2`,
-7.5 on white) and switched every place that used the red for *text* — inline
+6.47 on white) and switched every place that used the red for *text* — inline
 error titles, card Delete links, the destructive buttons — while keeping
 `--error` for borders and the remove glyph. The auth placeholder's
 `text-red-600` (3.9 on white) became `text-red-700`.
@@ -124,10 +146,27 @@ Labels were visually adjacent but not associated. Email/name/password now have
 
 ## How this is kept from regressing
 
-`apps/web/src/a11y.test.ts` — 25 checks: no `<button>` without a name, every
+`apps/web/src/a11y.test.ts` — 27 checks: no `<button>` without a name, every
 hover-revealed control also has a `focus-visible` counterpart, skip link and
-`aria-current` present, tablist/table/dialog patterns intact, profile fields
-labelled, and the contrast table above recomputed from `globals.css`. I verified
-it fails on a real regression: removing `focus-visible:opacity-100` from the
-planner delete button, dropping `aria-modal`, or lightening
-`--muted-foreground` to `#9ca3af` each turn 1–2 checks red.
+`aria-current` present, tablist/table/dialog patterns intact, the dialog body
+scrolls inside its capped panel, focus return uses the live trigger, profile
+fields labelled, and the contrast table above recomputed from `globals.css`.
+I verified it fails on a real regression: removing `focus-visible:opacity-100`
+from the planner delete button, dropping `aria-modal`, lightening
+`--muted-foreground` to `#9ca3af`, un-scrolling the dialog body or dropping the
+post-pick focus hand-off each turn 1–2 checks red.
+
+The geometry and focus-return checks above were also re-run live in headless
+Chrome (14 assertions) at 720 / 660 / 600 px; a screenshot and a DOM
+measurement, not a gate — the string checks only pin the shape of the fix.
+
+### Known gaps (not regressions, worth a task)
+
+- The dialog focus trap is a manual `querySelectorAll`, so a control rendered
+  through a portal would fall out of it; the trap also listens on `document`,
+  so two open dialogs would both close on one Escape.
+- `apps/web` has no `@testing-library/react`, so these checks read sources and
+  measure numbers instead of rendering. A real DOM test (jsdom + testing
+  library) is a new dependency and therefore a question for the owner.
+- The week grid is still 35+ sequential tab stops; roving tabindex with arrow
+  keys would be kinder but changes how the screen is operated.

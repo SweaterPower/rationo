@@ -12,8 +12,6 @@ export interface ModalProps {
   children: ReactNode;
   /** Bottom bar, e.g. Cancel / confirm buttons. */
   footer?: ReactNode;
-  /** Extra room for long lists: makes the body scroll instead of the panel. */
-  scrollBody?: boolean;
 }
 
 const FOCUSABLE =
@@ -27,6 +25,11 @@ const FOCUSABLE =
  * trigger on close, and Tab cannot walk out into the page behind it — the
  * previous markup was a clickable div, so a keyboard user could neither reach
  * the dialog deliberately nor leave it.
+ *
+ * The panel is capped at 85vh and its body always scrolls inside that cap.
+ * Capping the panel while the body only scrolled behind an opt-in flag clipped
+ * the tail of long lists and the footer bar past the panel edge — the page
+ * behind does not scroll, so those controls could be tabbed to but never seen.
  */
 export function Modal({
   labelledBy,
@@ -34,7 +37,6 @@ export function Modal({
   panelClassName = 'max-w-lg',
   children,
   footer,
-  scrollBody = false,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
@@ -81,7 +83,12 @@ export function Modal({
     document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
-      previouslyFocused.current?.focus?.();
+      // The trigger often lives inside markup the dialog replaced (a recipe
+      // row, a grid cell), so it can be detached by now; focusing a detached
+      // node silently drops focus to <body>. Callers that replaced the trigger
+      // focus the new grid cell themselves after their refresh.
+      const previous = previouslyFocused.current;
+      if (previous?.isConnected) previous.focus?.();
     };
   }, [focusables, onClose]);
 
@@ -99,7 +106,7 @@ export function Modal({
         className={`bg-white rounded-xl shadow-xl w-full max-h-[85vh] flex flex-col ${panelClassName}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={`flex-1 ${scrollBody ? 'overflow-y-auto' : ''}`}>{children}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
         {footer && <div className="p-3 border-t border-[var(--border)]">{footer}</div>}
       </div>
     </div>

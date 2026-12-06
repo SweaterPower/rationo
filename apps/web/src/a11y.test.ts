@@ -123,13 +123,36 @@ describe('R-5.4 — focus order and keyboard navigation', () => {
     expect(modal).toContain('aria-modal="true"');
     expect(modal).toContain('aria-labelledby={labelledBy}');
     expect(modal).toContain("event.key === 'Escape'");
-    // Focus returns where it came from, and Tab cannot leave the panel.
-    expect(modal).toContain('previouslyFocused.current?.focus?.()');
+    // Tab cannot leave the panel.
     expect(modal).toContain("event.key !== 'Tab'");
+  });
 
+  it('a tall dialog scrolls inside its capped panel instead of clipping', () => {
+    const modal = read('components/ui/Modal.tsx');
+    // The panel keeps its height cap...
+    expect(modal).toContain('max-h-[85vh]');
+    // ...and the body inside it always scrolls, with min-h-0 so the flex child
+    // can actually shrink. A body that only scrolls behind an opt-in flag lets
+    // long lists and the footer bar hang past the panel edge, where the page
+    // behind cannot scroll to them either.
+    expect(modal).toMatch(/<div className="[^"]*\boverflow-y-auto\b[^"]*">\{children\}<\/div>/);
+    expect(modal).toMatch(/<div className="[^"]*\bmin-h-0\b[^"]*">\{children\}<\/div>/);
+    expect(modal).not.toContain('scrollBody');
+  });
+
+  it('focus comes back to a live control after a dialog closes', () => {
+    const modal = read('components/ui/Modal.tsx');
+    // Detached nodes are skipped: focusing one drops focus to <body>.
+    expect(modal).toContain('isConnected');
+
+    // The picker and the move sheet replace their own trigger (a recipe row, a
+    // Move… button), so the page — not the dialog — decides where focus lands:
+    // the grid cell that now holds the meal.
     const plan = read('app/planner/plans/[id]/page.tsx');
     expect(plan).toContain("from '@/components/ui/Modal'");
     expect(plan.match(/<Modal/g)?.length).toBe(2);
+    expect(plan).toContain('data-cell=');
+    expect(plan).toContain('setFocusCell(cell)');
   });
 });
 
