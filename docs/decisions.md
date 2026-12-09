@@ -126,4 +126,5 @@
 
 Решение: хозяин подключил DeepSeek Platform и сделал его провайдером по умолчанию. Primary — `deepseek/deepseek-flash`, fallback — `deepseek/deepseek-v4-pro` (тот же провайдер); allowlist и каталог содержат только эти две модели. Пины моделей сняты у всех automation (`--clear-model`), роли heartbeat/subagents/compaction больше не переопределяют модель; старые aitunnel-алиасы убраны из активной конфигурации. Провайдер aitunnel и его ключ оставлены в конфиге только для rollback.
 Альтернативы: оставить aitunnel fallback'ом (при сбое DeepSeek запросы уходили бы вне нового провайдера); оставить solar для дешёвых лейнов (выбор модели дублировался бы вне настроек OpenClaw).
-Риск: fallback идёт на более дорогой v4-pro; цены DeepSeek Platform сверить после первого billing-периода. Rollback: вернуть primary/allowlist на aitunnel-модели и прописать `--model` нужным джобам.
+Обновление 19:16: хозяин убрал fallback `deepseek/deepseek-v4-pro` как более дорогую модель — primary теперь строгий; v4-pro остаётся в каталоге для ручного выбора.
+Риск: при сбое deepseek-flash джоб завершится ошибкой, а не переключится на дорогой v4-pro; цены DeepSeek Platform сверить после первого billing-периода. Rollback: вернуть primary/allowlist на aitunnel-модели и прописать `--model` нужным джобам.
