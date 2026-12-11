@@ -165,18 +165,29 @@ real dialog still does.
 | Dialog | `plan-detail-dialogs.dom.test.tsx`, `ui-states.dom.test.tsx` | `role="dialog"` + `aria-modal` + named by its heading, focus starts inside, Tab trapped, Escape closes, height fits at 600/660 px, focus returns to the grid cell after pick/move/remove |
 | Tabs and table | `ui-states.dom.test.tsx` | one selected tab, roving tabindex, `aria-controls`/`aria-labelledby`, ArrowRight switches panel; the week grid is a `table` with column/row headers and a name |
 | Profile form | `profile-form.dom.test.tsx` | every number field and the meals dropdown are found **by their label**, chip groups are named `group`s, add-a-chip inputs have names, chips toggle `aria-pressed`, save is announced (polite on success, alert on failure) |
+| Skip link | `shell-nav.dom.test.tsx` | the skip link is the first focusable element on the rendered shell, is hidden until focused (`sr-only` + `focus:not-sr-only`), and `#main-content` is the real `<main>` |
+| Current page | `shell-nav.dom.test.tsx` | `aria-current="page"` is on exactly the matching sidebar link for `/planner`, `/planner/plans/…` and `/planner/recipes`; on `/profile` the account link is the current one — but only where the shell is mounted, which today it is not (see the gap below) |
+| Hover-revealed controls | `shell-nav.dom.test.tsx` | a control hidden until hover on the planner cards keeps its `focus-visible:opacity-*` twin, so Tab reaches it and it becomes visible |
 | Contrast | `a11y.test.ts` | the table above recomputed from `globals.css` |
 | Global CSS | `a11y.test.ts` | `:focus-visible` outline, `prefers-reduced-motion` |
 
-The old source-text guards — `a11y.test.ts`'s name/hover/skip-link/dialog/tab/
-form checks, and the string checks on the loading/error/empty states — are gone;
-what remains in `a11y.test.ts` is only what a DOM cannot show, the colour tokens
-and the two global CSS rules. `planner-page.test.tsx` and
-`__tests__/plan-detail-dialogs.dom.test.tsx` keep their R-5.7 / R-5.8 checks.
+The old source-text guards are gone, each replaced by a mounted check or
+dropped only where a DOM cannot show the thing: `a11y.test.ts`'s name, dialog,
+tab, form and hover/skip-link/`aria-current` checks now live in
+`ui-states.dom.test.tsx`, `shell-nav.dom.test.tsx`,
+`profile-form.dom.test.tsx` and `plan-detail-dialogs.dom.test.tsx`; the string
+checks on the loading/error/empty states in `ui-states.test.ts` are covered by
+`ui-states.dom.test.tsx`, and what remains there is only the Next.js route
+boundary (`app/loading.tsx`, `app/error.tsx`), which has no React tree to mount.
+What remains in `a11y.test.ts` is only what a DOM cannot show in jsdom: the
+colour tokens and the two global CSS rules. `planner-page.test.tsx` and
+`plan-detail-dialogs.dom.test.tsx` keep their R-5.7 / R-5.8 checks.
 
 Verified that the new tests go red on a real regression, not just green on the
 current code: without `aria-busy` 4 checks fail, leaking the raw error string 2,
-an unnamed Delete 2, `onRetry` dropped 1, an unlinked profile label 3. Checked
+an unnamed Delete 2, `onRetry` dropped 1, an unlinked profile label 3; removing
+the skip link target 1, the sidebar or account `aria-current` 2 and 1, the
+planner-card `focus-visible` twin 1. Checked
 live too, not only in jsdom: in headless Chrome at 1280×800 and 660×600 the
 planner cards' Delete is named `Delete <plan> (moves it to Recently deleted)`
 with no unnamed controls on the page, the profile fields answer to their labels
@@ -191,15 +202,22 @@ These cannot fail a gate honestly (a layout number, a screen reader, a
 browser's own behaviour), so they stay a checklist for a manual pass — re-run
 after any change to the shell, the grid or the dialogs:
 
+- **Visual focus ring on page load.** The planner card's Delete is invisible
+  until hovered or focused, by design; on a fresh load Chrome can already have
+  it focused while it still measures `opacity: 0` — real keyboard events then
+  make it appear (checked live). Whether that first frame is confusing is a
+  judgement, not a number.
 - **Visual focus ring through the grid.** 35+ tab stops; whether the ring is
-easy to follow across cells is a judgement, not a number.
+  easy to follow across cells is a judgement, not a number.
 - **Real screen reader pass.** VoiceOver/NVDA on the plan grid, the picker and
 the profile form — phrase order and verbosity; jsdom only proves the names exist.
 - **200 % zoom and 320 px width.** Table and sidebar reflow; no test renders
   with real layout.
-- **Touch targets and hover-only affordances.** The hover↔focus-visible pairs
-  are pinned for the planner cards; the recipe and shopping rows were fixed and
-  are checked by the manual tab-through, not by a test.
+- **Touch targets and hover-only affordances.** The planner-card Delete pair
+  is pinned by a test; the plan grid's `✕`, the recipe and the shopping rows
+  were fixed and are still checked by a manual tab-through, because the grid
+  only renders those controls once a meal is planned and the empty-state render
+  proves nothing.
 - **Colour vision.** The `aria-pressed`/`aria-selected` states no longer rely on
   colour alone, but the contrast between muted and error text is still a visual
   call.
@@ -212,6 +230,14 @@ are recorded above and stay valid as a one-off, not as a gate.
 
 ### Known gaps (not regressions, worth a task)
 
+- **`/profile` has no shell.** There is no `app/profile/layout.tsx`, and the
+  profile page renders its own `<div>` wrapper, so the sidebar, the **skip
+  link** and the account `aria-current` are simply absent on that page — found
+  while checking this task live in the browser (`nav[aria-label]` count 0,
+  no `a[href="#main-content"]`). The planner shell itself is correct; mounting
+  it on `/profile` (or giving the profile its own) changes how the page is
+  laid out, so it is a small separate task, recorded in the backlog, not a
+  side effect of an audit-test cleanup.
 - The dialog focus trap is a manual `querySelectorAll`, so a control rendered
   through a portal would fall out of it; the trap also listens on `document`,
   so two open dialogs would both close on one Escape.

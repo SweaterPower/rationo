@@ -7,11 +7,13 @@ import { fileURLToPath } from 'node:url';
  * R-5.4 guard, narrowed by R-5.9.
  *
  * Everything that can be observed on a mounted screen now is: names in the
- * accessibility tree, hover-vs-focus-visible pairs, the skip link, the tab
- * strip, the week table, the dialogs and the focus hand-off all live in
- * `ui-states.dom.test.tsx` (loading/error/empty), `planner-page.test.tsx` and
- * `plan-detail-dialogs.dom.test.tsx`. Reading source text for those only made
- * the tests brittle (a rename turned them red) without making them stronger.
+ * accessibility tree, the skip link, `aria-current`, the hover-vs-focus-visible
+ * pair, the tab strip, the week table, the dialogs and the focus hand-off all
+ * live in `ui-states.dom.test.tsx` (loading/error/empty),
+ * `shell-nav.dom.test.tsx` (skip link, `aria-current`, hover reveal),
+ * `planner-page.test.tsx` and `plan-detail-dialogs.dom.test.tsx`. Reading
+ * source text for those only made the tests brittle (a rename turned them red)
+ * without making them stronger.
  *
  * What stays here is what a DOM cannot show in jsdom:
  *

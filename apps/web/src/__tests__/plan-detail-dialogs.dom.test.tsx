@@ -113,10 +113,14 @@ async function installStylesheet(root: HTMLElement) {
   const { compile } = await import('@tailwindcss/node');
   const fs = await import('node:fs');
   const path = await import('node:path');
-  // Vitest runs from the package root (`apps/web`), not from this file.
-  const css = fs.readFileSync(path.resolve(process.cwd(), 'src/app/globals.css'), 'utf8');
+  const { fileURLToPath } = await import('node:url');
+  // Derived from this file, not from `process.cwd()`: the web tests also run
+  // from the repo root (a filtered `vitest run <path>`), where `src/app` is not
+  // there — three geometry checks then failed on a missing file, not on code.
+  const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const css = fs.readFileSync(path.resolve(webRoot, 'src/app/globals.css'), 'utf8');
   const tw = await compile(css, {
-    base: process.cwd(),
+    base: webRoot,
     onDependency() {},
   });
   const classes = new Set<string>();
