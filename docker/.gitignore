@@ -1,5 +1,6 @@
-# The real production env file lives next to this one and must never be
-# committed: it holds POSTGRES_PASSWORD and AUTH_SECRET.
+# The real env files live next to this one and must never be committed: they
+# hold POSTGRES_PASSWORD and AUTH_SECRET. .env.prod is written by hand,
+# .env.selfhost by scripts/selfhost-env.mjs (R-6.1); both match .env.* below.
 .env.prod
 .env.*
 !.env.prod.example

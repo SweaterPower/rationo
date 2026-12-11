@@ -162,6 +162,49 @@ no API key prompt.
 
 ---
 
+## Running it on your own machine (personal self-hosted)
+
+For everyday use on one machine — your own server or a home box — there is a
+separate stack that needs nothing but Docker and prints the URL when it is up.
+No editor, no secrets to invent, no Node.js on the host:
+
+```bash
+git clone <repo> rationo && cd rationo
+node scripts/selfhost-up.mjs
+```
+
+What that one command does:
+
+- creates `docker/.env.selfhost` (mode `600`, git-ignored) with a random
+  Postgres password and a random `AUTH_SECRET` — once: an existing file is
+  never rewritten, because the database volume already holds that password;
+- builds and starts the stack in the background (`docker/docker-compose.selfhost.yml`,
+  which reuses `docker/Dockerfile.prod`);
+- waits until every service reports *healthy* and prints `http://127.0.0.1:3000/`.
+
+Your data lives in the named volumes `rationo-selfhost_pgdata` and
+`rationo-selfhost_redisdata`, not in the checkout: `git pull` and a rebuild
+(just run the same command again) keep everything. `down` keeps the volumes;
+only `down -v` deletes the database.
+
+By default every port listens on `127.0.0.1` only. To reach the app from
+another device, set `SELFHOST_BIND=0.0.0.0` and, if the web port is not
+3000/API port not 3001, also `NEXT_PUBLIC_API_URL=http://<host>:<api-port>/api` in
+`docker/.env.selfhost` before the first start (the browser needs an address it
+can reach). Ports already in use: change `WEB_PORT` / `API_PORT` in the same file.
+
+There is no TLS and no login in front of it yet — that is a later step, for when
+you decide to expose it.
+
+For reference and for CI:
+
+```bash
+node docker/verify-selfhost-compose.mjs      # stack invariants, no containers started
+node scripts/selfhost-env.mjs --force        # rotate AUTH_SECRET (+ prints the caveat)
+docker compose -f docker/docker-compose.selfhost.yml --env-file docker/.env.selfhost down
+```
+
+---
 ## Testing the Full Flow
 
 The end-to-end workflow is:

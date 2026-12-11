@@ -128,3 +128,9 @@
 Альтернативы: оставить aitunnel fallback'ом (при сбое DeepSeek запросы уходили бы вне нового провайдера); оставить solar для дешёвых лейнов (выбор модели дублировался бы вне настроек OpenClaw).
 Обновление 19:16: хозяин убрал fallback `deepseek/deepseek-v4-pro` как более дорогую модель — primary теперь строгий; v4-pro остаётся в каталоге для ручного выбора.
 Риск: при сбое deepseek-flash джоб завершится ошибкой, а не переключится на дорогой v4-pro; цены DeepSeek Platform сверить после первого billing-периода. Rollback: вернуть primary/allowlist на aitunnel-модели и прописать `--model` нужным джобам.
+
+## 2026-12-11 · R-6.1 · Личный self-hosted профиль отдельным compose-файлом
+
+Решение: `docker/docker-compose.selfhost.yml` — самостоятельный файл, не override поверх прод-файла: оба собираются из `docker/Dockerfile.prod`, но у selfhost свои порты (по умолчанию на `127.0.0.1`), свой project name `rationo-selfhost` (значит свои, стабильные named volumes) и пустые секреты, которые заполняет `scripts/selfhost-env.mjs`. Запуск — `node scripts/selfhost-up.mjs`: он генерирует `docker/.env.selfhost` один раз, проверяет `compose config`, поднимает стек и дожидается статуса healthy. Инварианты — `docker/verify-selfhost-compose.mjs`.
+Альтернативы: override над prod (compose склеивает ports/volumes/healthcheck непрозрачно, и в рендере не видно, что реально запустится); дефолтные секреты в compose (чистая машина тогда стартует на известном пароле); hex-пароль регенерируется при каждом запуске (его нельзя менять после инициализации тома — стек поднялся бы «healthy», а каждая запись падала бы с password authentication failed).
+Риск: TLS и обратный прокси не сделаны — наружу выставлять рано (это следующий этап). База и Redis тоже опубликованы, но только на loopback. После `node scripts/selfhost-env.mjs --force` пароль тома остаётся старым: скрипт об этом предупреждает, но раздельный рот не автоматизирован (R-6.2/R-6.3).

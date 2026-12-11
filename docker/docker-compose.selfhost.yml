@@ -1,0 +1,155 @@
+# Rationo — personal self-hosted stack: one machine, one user, no TLS.
+#
+# This is docker/docker-compose.prod.yml with the secrets generated for you and
+# the ports published on loopback only — the simplified "my own server" profile
+# the owner asked for (backlog R-6.1). It is a standalone file, not an override:
+# compose overrides merge ports, volumes and healthchecks in ways that are hard
+# to read, and `docker compose -f <file> config` shows exactly what runs.
+#
+# Why it does not reuse docker/.env.prod.example: the prod file deliberately
+# ships *no* secrets, so a clean machine has nothing to start. Here every
+# secret has an empty default, and `scripts/selfhost-env.mjs` generates real
+# values into docker/.env.selfhost (git-ignored) so the postgres password and
+# the signing secret survive restarts. An empty variable is never a password:
+# it is the signal to generate one.
+#
+# One command, on a clean machine with nothing but Docker installed:
+#
+#   docker compose -f docker/docker-compose.selfhost.yml up -d --build
+#
+# The supported entry point wraps that and fills the env first:
+#
+#   node scripts/selfhost-up.mjs
+#
+# Data lives in named volumes, not in the checkout — `git pull` + rebuild does
+# not touch it:
+#   rationo-selfhost_pgdata    -> /var/lib/postgresql/data
+#   rationo-selfhost_redisdata -> /data
+# The project name below keeps those volume names stable across updates.
+# `down` keeps them; only `down -v` deletes the database.
+#
+# Not in scope here (R-6.3 documents it, later steps add it): a TLS-terminating
+# reverse proxy and exposure to the internet. Everything listens on 127.0.0.1
+# unless SELFHOST_BIND is set.
+
+name: rationo-selfhost
+
+services:
+  # ── PostgreSQL ────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rationo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: rationo
+    # Loopback only. One personal machine, but a database on 0.0.0.0 is one
+    # VPN or firewall mistake away from the internet; there is no reason for it.
+    ports:
+      - '${SELFHOST_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U rationo -d rationo']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  # ── Redis (rate-limit windows + validation queue) ─────────────────────
+  # `--appendonly yes`: a reboot must not silently drop queued jobs.
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec']
+    ports:
+      - '${SELFHOST_BIND:-127.0.0.1}:${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # ── API (Hono, compiled) ──────────────────────────────────────────────
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.prod
+      target: api
+    image: rationo-api:prod
+    ports:
+      - '${SELFHOST_BIND:-127.0.0.1}:${API_PORT:-3001}:3001'
+    environment:
+      NODE_ENV: production
+      PORT: '3001'
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # The container assembles DATABASE_URL from these parts and
+      # percent-encodes the password, so a '/' in it cannot break `new URL()`.
+      DATABASE_URL: ${DATABASE_URL:-}
+      POSTGRES_USER: rationo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: rationo
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
+      REDIS_URL: redis://redis:6379
+      # Signs agent bearer tokens. Generated at first start; empty makes the
+      # entrypoint exit with a FATAL instead of running unsigned.
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      # Optional third-party keys — empty means the feature degrades, not fails.
+      SPOONACULAR_API_KEY: ${SPOONACULAR_API_KEY:-}
+      THEMEALDB_API_KEY: ${THEMEALDB_API_KEY:-}
+      USDA_FDC_API_KEY: ${USDA_FDC_API_KEY:-}
+      EDAMAM_APP_ID: ${EDAMAM_APP_ID:-}
+      EDAMAM_APP_KEY: ${EDAMAM_APP_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    init: true
+    entrypoint: ['sh', '/app/docker/api-entrypoint.sh']
+    command: ['node', 'apps/api/dist/index.js']
+    healthcheck:
+      # Reads a real table: "healthy" means the database answers, not that the
+      # port is open.
+      test: ['CMD', 'node', '/app/docker/healthcheck-api.mjs']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ── Web (Next.js standalone server) ───────────────────────────────────
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.prod
+      target: web
+      args:
+        # Baked in at build time: the URL the *browser* uses.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001/api}
+    image: rationo-web:prod
+    ports:
+      - '${SELFHOST_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000'
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: '0.0.0.0'
+    depends_on:
+      api:
+        condition: service_healthy
+    init: true
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/ || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
