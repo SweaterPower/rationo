@@ -146,27 +146,74 @@ Labels were visually adjacent but not associated. Email/name/password now have
 
 ## How this is kept from regressing
 
-`apps/web/src/a11y.test.ts` — 27 checks: no `<button>` without a name, every
-hover-revealed control also has a `focus-visible` counterpart, skip link and
-`aria-current` present, tablist/table/dialog patterns intact, the dialog body
-scrolls inside its capped panel, focus return uses the live trigger, profile
-fields labelled, and the contrast table above recomputed from `globals.css`.
-I verified it fails on a real regression: removing `focus-visible:opacity-100`
-from the planner delete button, dropping `aria-modal`, lightening
-`--muted-foreground` to `#9ca3af`, un-scrolling the dialog body or dropping the
-post-pick focus hand-off each turn 1–2 checks red.
+Since R-5.9 the checks that can be made on a real render **are** made on a real
+render: the pages and the feedback components are mounted in jsdom with the API
+mocked at the client boundary, and the assertions are about what the screen
+exposes (roles, names, focus, state), not about how the source spells it. A
+rename or a re-layout no longer turns a test red; removing a name, a retry or a
+real dialog still does.
 
-The geometry and focus-return checks above were also re-run live in headless
-Chrome (14 assertions) at 720 / 660 / 600 px; a screenshot and a DOM
-measurement, not a gate — the string checks only pin the shape of the fix.
+### Covered by tests
+
+| What | Where | Checks |
+|------|-------|--------|
+| Loading | `ui-states.dom.test.tsx` | each of the four skeletons is one `role="status"` region with `aria-busy`, exactly one `sr-only` sentence, and no readable filler boxes |
+| Failed load | `ui-states.dom.test.tsx`, `planner-page.test.tsx` | human headline, raw client wording never on screen, a failed load is not also "empty", **Try again** repeats the request and recovers |
+| Failed action | `ui-states.dom.test.tsx` | inline alert with a separate **Dismiss** that clears the banner but not the data |
+| Empty states | `ui-states.dom.test.tsx` | title + action on planner, recipes and recently deleted; the planner action really focuses the title field, the recipes action really opens the form |
+| Names of icon-only controls | `ui-states.dom.test.tsx` | every button/link on the mounted lists and grid has a non-empty accessible name; Delete/Restore/Edit carry the item name; grid serving/remove/add buttons carry the meal and the cell (`Breakfast on Dec 14`); glyphs are `aria-hidden` |
+| Dialog | `plan-detail-dialogs.dom.test.tsx`, `ui-states.dom.test.tsx` | `role="dialog"` + `aria-modal` + named by its heading, focus starts inside, Tab trapped, Escape closes, height fits at 600/660 px, focus returns to the grid cell after pick/move/remove |
+| Tabs and table | `ui-states.dom.test.tsx` | one selected tab, roving tabindex, `aria-controls`/`aria-labelledby`, ArrowRight switches panel; the week grid is a `table` with column/row headers and a name |
+| Profile form | `profile-form.dom.test.tsx` | every number field and the meals dropdown are found **by their label**, chip groups are named `group`s, add-a-chip inputs have names, chips toggle `aria-pressed`, save is announced (polite on success, alert on failure) |
+| Contrast | `a11y.test.ts` | the table above recomputed from `globals.css` |
+| Global CSS | `a11y.test.ts` | `:focus-visible` outline, `prefers-reduced-motion` |
+
+The old source-text guards — `a11y.test.ts`'s name/hover/skip-link/dialog/tab/
+form checks, and the string checks on the loading/error/empty states — are gone;
+what remains in `a11y.test.ts` is only what a DOM cannot show, the colour tokens
+and the two global CSS rules. `planner-page.test.tsx` and
+`__tests__/plan-detail-dialogs.dom.test.tsx` keep their R-5.7 / R-5.8 checks.
+
+Verified that the new tests go red on a real regression, not just green on the
+current code: without `aria-busy` 4 checks fail, leaking the raw error string 2,
+an unnamed Delete 2, `onRetry` dropped 1, an unlinked profile label 3. Checked
+live too, not only in jsdom: in headless Chrome at 1280×800 and 660×600 the
+planner cards' Delete is named `Delete <plan> (moves it to Recently deleted)`
+with no unnamed controls on the page, the profile fields answer to their labels
+and "Profile saved" lands in the live region, the picker is a named modal
+dialog 510 px tall in a 600 px window with Cancel inside and focus inside, Esc
+closes it, and the tab strip moves with a real ArrowLeft (selected tab, focus
+and panel all follow).
+
+### Still needs a person
+
+These cannot fail a gate honestly (a layout number, a screen reader, a
+browser's own behaviour), so they stay a checklist for a manual pass — re-run
+after any change to the shell, the grid or the dialogs:
+
+- **Visual focus ring through the grid.** 35+ tab stops; whether the ring is
+easy to follow across cells is a judgement, not a number.
+- **Real screen reader pass.** VoiceOver/NVDA on the plan grid, the picker and
+the profile form — phrase order and verbosity; jsdom only proves the names exist.
+- **200 % zoom and 320 px width.** Table and sidebar reflow; no test renders
+  with real layout.
+- **Touch targets and hover-only affordances.** The hover↔focus-visible pairs
+  are pinned for the planner cards; the recipe and shopping rows were fixed and
+  are checked by the manual tab-through, not by a test.
+- **Colour vision.** The `aria-pressed`/`aria-selected` states no longer rely on
+  colour alone, but the contrast between muted and error text is still a visual
+  call.
+- **Native date pickers.** Their focus ring is the browser's, not ours.
+- **Motion.** `prefers-reduced-motion` is in the CSS; that the animation is
+  actually pleasant without it is a look-and-feel check.
+
+Earlier live checks (headless Chrome, 720 / 660 / 600 px, 19 + 14 assertions)
+are recorded above and stay valid as a one-off, not as a gate.
 
 ### Known gaps (not regressions, worth a task)
 
 - The dialog focus trap is a manual `querySelectorAll`, so a control rendered
   through a portal would fall out of it; the trap also listens on `document`,
   so two open dialogs would both close on one Escape.
-- `apps/web` has no `@testing-library/react`, so these checks read sources and
-  measure numbers instead of rendering. A real DOM test (jsdom + testing
-  library) is a new dependency and therefore a question for the owner.
 - The week grid is still 35+ sequential tab stops; roving tabindex with arrow
   keys would be kinder but changes how the screen is operated.

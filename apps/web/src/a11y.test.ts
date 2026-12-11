@@ -4,182 +4,28 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * R-5.4 guard. The audit itself is visual (a screenshot does not fail a gate),
- * so what is pinned here is the wiring that actually regresses:
+ * R-5.4 guard, narrowed by R-5.9.
  *
- *  - every icon-only control carries a name for screen readers
- *  - nothing is reachable on hover only (the name/remove buttons on cards,
- *    meals and shopping rows used to be `opacity-0 group-hover:opacity-100`,
- *    which simply did not exist for a keyboard or a touch user)
- *  - the dialogs are announced as dialogs and can be closed with Escape
- *  - the week grid and the tab strip use the ARIA pattern the browser expects
- *  - the colour tokens still clear WCAG AA (contrast is computed, not guessed)
+ * Everything that can be observed on a mounted screen now is: names in the
+ * accessibility tree, hover-vs-focus-visible pairs, the skip link, the tab
+ * strip, the week table, the dialogs and the focus hand-off all live in
+ * `ui-states.dom.test.tsx` (loading/error/empty), `planner-page.test.tsx` and
+ * `plan-detail-dialogs.dom.test.tsx`. Reading source text for those only made
+ * the tests brittle (a rename turned them red) without making them stronger.
+ *
+ * What stays here is what a DOM cannot show in jsdom:
+ *
+ *  - colour contrast, computed from the tokens in `globals.css`
+ *  - the global CSS rules that make focus visible and motion optional
+ *
+ * `docs/a11y-audit.md` keeps the split honest: what is covered by tests and
+ * what still needs a person.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = resolve(here);
 
 const read = (rel: string) => readFileSync(resolve(src, rel), 'utf8');
-
-const SCREENS = [
-  { name: 'planner', path: 'app/planner/page.tsx' },
-  { name: 'recipes', path: 'app/planner/recipes/page.tsx' },
-  { name: 'deleted plans', path: 'app/planner/deleted/page.tsx' },
-  { name: 'plan detail', path: 'app/planner/plans/[id]/page.tsx' },
-  { name: 'profile', path: 'app/profile/page.tsx' },
-];
-
-describe('R-5.4 — hover-only controls are also reachable', () => {
-  it.each(SCREENS)('$name keeps every hover-revealed control focusable', ({ path }) => {
-    const code = read(path);
-    // `focus-visible:opacity-100` next to every `group-hover:opacity-100`.
-    const hoverOnly = code.match(/group-hover:opacity-[a-z0-9]+/g) ?? [];
-    const focusable = code.match(/focus-visible:opacity-[a-z0-9]+/g) ?? [];
-    expect(hoverOnly.length).toBe(focusable.length);
-  });
-
-  it('the plan grid no longer hides Move/remove behind hover', () => {
-    const code = read('app/planner/plans/[id]/page.tsx');
-    expect(code).toContain('Move…');
-    expect(code).not.toMatch(/text-\[10px\] text-\[var\(--primary\)\] opacity-0/);
-  });
-
-  it('planner cards keep the delete button in the tab order', () => {
-    expect(read('app/planner/page.tsx')).toContain('focus-visible:opacity-100');
-  });
-});
-
-describe('R-5.4 — icon-only controls have an accessible name', () => {
-  /** Every JSX <button …> that has no readable text child must have aria-label. */
-  function buttonsWithoutName(code: string): string[] {
-    const offenders: string[] = [];
-    const buttonRe = /<button\b([\s\S]*?)>([\s\S]*?)<\/button>/g;
-    let m: RegExpExecArray | null;
-    while ((m = buttonRe.exec(code))) {
-      const attrs = m[1] ?? '';
-      const children = m[2] ?? '';
-      if (/aria-label=|aria-labelledby=/.test(attrs)) continue;
-      const text = children
-        .replace(/<span[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/span>/g, '')
-        .replace(/<[^>]+>/g, '')
-        .trim();
-      // JSX text children and string literals inside `{...}` both name a button;
-      // only server expressions like `{count}` leave nothing to announce.
-      const literal = text.replace(/\{[^{}]*\}/g, (expr) =>
-        /'[A-Za-z][^']*'|"[A-Za-z][^"]*"/.test(expr) ? 'name' : '',
-      );
-      if (literal.replace(/[^A-Za-zА-Яа-я0-9]/g, '').length > 0) continue;
-      offenders.push(`<button${attrs.slice(0, 60)}…>`);
-    }
-    return offenders;
-  }
-
-  it.each(SCREENS)('$name names every icon-only button', ({ path }) => {
-    expect(buttonsWithoutName(read(path))).toEqual([]);
-  });
-
-  it('decorative glyphs are hidden from the accessibility tree', () => {
-    for (const glyph of ['−', '+', '✕']) {
-      const plan = read('app/planner/plans/[id]/page.tsx');
-      expect(plan).toContain(`<span aria-hidden="true">${glyph}</span>`);
-    }
-    expect(read('app/planner/layout.tsx')).toContain('aria-hidden="true"');
-  });
-});
-
-describe('R-5.4 — focus order and keyboard navigation', () => {
-  it('the sidebar offers a skip link to the main content first', () => {
-    const code = read('app/planner/layout.tsx');
-    expect(code).toContain('href="#main-content"');
-    expect(code).toContain('Skip to main content');
-    expect(code).toContain('id="main-content"');
-  });
-
-  it('the current page is exposed with aria-current', () => {
-    const code = read('app/planner/layout.tsx');
-    expect(code.match(/aria-current=/g)?.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('the plan tabs use the tablist/tab/tabpanel pattern with arrow keys', () => {
-    const code = read('app/planner/plans/[id]/page.tsx');
-    expect(code).toContain('role="tablist"');
-    expect(code).toContain('role="tab"');
-    expect(code).toContain('role="tabpanel"');
-    expect(code).toContain('aria-selected={tab === t.id}');
-    expect(code).toContain("e.key !== 'ArrowRight'");
-    expect(code).toContain('tabIndex={tab === t.id ? 0 : -1}');
-  });
-
-  it('the week grid is a table with header cells', () => {
-    const code = read('app/planner/plans/[id]/page.tsx');
-    expect(code).toContain('<caption className="sr-only">');
-    expect(code.match(/scope="col"/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(code).toContain('scope="row"');
-  });
-
-  it('lazy dialogs are announced and closable with Escape', () => {
-    const modal = read('components/ui/Modal.tsx');
-    expect(modal).toContain('role="dialog"');
-    expect(modal).toContain('aria-modal="true"');
-    expect(modal).toContain('aria-labelledby={labelledBy}');
-    expect(modal).toContain("event.key === 'Escape'");
-    // Tab cannot leave the panel.
-    expect(modal).toContain("event.key !== 'Tab'");
-  });
-
-  it('a tall dialog scrolls inside its capped panel instead of clipping', () => {
-    const modal = read('components/ui/Modal.tsx');
-    // The panel keeps its height cap...
-    expect(modal).toContain('max-h-[85vh]');
-    // ...and the body inside it always scrolls, with min-h-0 so the flex child
-    // can actually shrink. A body that only scrolls behind an opt-in flag lets
-    // long lists and the footer bar hang past the panel edge, where the page
-    // behind cannot scroll to them either.
-    expect(modal).toMatch(/<div className="[^"]*\boverflow-y-auto\b[^"]*">\{children\}<\/div>/);
-    expect(modal).toMatch(/<div className="[^"]*\bmin-h-0\b[^"]*">\{children\}<\/div>/);
-    expect(modal).not.toContain('scrollBody');
-  });
-
-  it('focus comes back to a live control after a dialog closes', () => {
-    const modal = read('components/ui/Modal.tsx');
-    // Detached nodes are skipped: focusing one drops focus to <body>.
-    expect(modal).toContain('isConnected');
-
-    // The picker and the move sheet replace their own trigger (a recipe row, a
-    // Move… button), so the page — not the dialog — decides where focus lands:
-    // the grid cell that now holds the meal.
-    const plan = read('app/planner/plans/[id]/page.tsx');
-    expect(plan).toContain("from '@/components/ui/Modal'");
-    expect(plan.match(/<Modal/g)?.length).toBe(2);
-    expect(plan).toContain('data-cell=');
-    expect(plan).toContain('setFocusCell(cell)');
-  });
-});
-
-describe('R-5.4 — forms stay labelled', () => {
-  it('profile fields are tied to <label htmlFor> or fieldset/legend', () => {
-    const code = read('app/profile/page.tsx');
-    for (const id of [
-      'allergy-input',
-      'disliked-input',
-      'calorie-target',
-      'meals-per-day',
-      'protein-pct',
-      'fat-pct',
-      'carb-pct',
-    ]) {
-      expect(code).toContain(`htmlFor="${id}"`);
-      expect(code).toContain(`id="${id}"`);
-    }
-    expect(code.match(/<fieldset>/g)?.length).toBe(3);
-    expect(code.match(/<legend/g)?.length).toBe(3);
-  });
-
-  it('toggle chips expose their state as aria-pressed', () => {
-    const code = read('app/profile/page.tsx');
-    expect(code.match(/aria-pressed=\{on\}/g)?.length).toBe(2);
-  });
-});
 
 describe('R-5.4 — colour contrast meets WCAG AA', () => {
   const css = read('app/globals.css');
@@ -228,6 +74,10 @@ describe('R-5.4 — colour contrast meets WCAG AA', () => {
   it('links on the muted sidebar clear AA', () => {
     expect(ratio(token('primary'), token('muted'))).toBeGreaterThanOrEqual(4.5);
   });
+});
+
+describe('R-5.4 — global CSS keeps focus visible and motion optional', () => {
+  const css = read('app/globals.css');
 
   it('keyboard focus is always painted', () => {
     expect(css).toContain(':focus-visible');
