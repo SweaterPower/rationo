@@ -62,7 +62,7 @@
 | R-5.8 | done | flash | R-5.7 | apps/web/src/__tests__ | DOM-тесты на оба возврата: диалог выбора рецепта прокручивается при высоте 600/660 px и Cancel достижим; фокус после выбора/переноса/удаления возвращается в ячейку сетки; тесты краснеют при откате фикса |
 | R-5.9 | done | solar | R-5.8 | apps/web/src/__tests__, docs/a11y-audit.md | Заменить grep-по-исходникам там, где появились DOM-тесты (скелетоны, error+retry, empty states, aria-имена кнопок); обновить `docs/a11y-audit.md` разделами «покрыто тестами» / «осталось руками» |
 | R-6.1 | done | flash | R-5.6 | docker, docs, scripts | Профиль личного self-hosted запуска: один хост, один пользователь; `docker-compose.selfhost.yml` (или override поверх прод-файла) с постоянными volume'ами для Postgres, restart и healthcheck; поднимается одной командой на чистой машине |
-| R-6.2 | review | solar | R-6.1 | docker, scripts, docs | Бэкап и восстановление: `pg_dump` из контейнера по расписанию (cron/systemd-таймер), инструкция restore на чистую машину; проверка — восстановление в пустую БД проходит |
+| R-6.2 | done | solar | R-6.1 | docker, scripts, docs | Бэкап и восстановление: `pg_dump` из контейнера по расписанию (cron/systemd-таймер), инструкция restore на чистую машину; проверка — восстановление в пустую БД проходит |
 | R-5.10 | todo | flash | — | apps/web/src/app/profile/layout.tsx (или общий layout), docs/a11y-audit.md | `/profile` живёт без оболочки: нет `app/profile/layout.tsx`, у страницы свой `<div>` — на ней нет бокового меню, skip-link и `aria-current`, с планировщика на профиль теряются все ориентиры. Дать профилю общий shell (найдено при живой проверке R-5.9); тест на то, что skip-link и `aria-current` есть и на `/profile` |
 | R-6.3 | todo | solar | R-6.1 | docs | `docs/self-host.md`: установка, обновление (`git pull` + rebuild), откат, где лежат данные, как сменить `AUTH_SECRET`; без TLS-обвязки — это следующий этап, когда решит выставлять наружу |
 
@@ -97,6 +97,8 @@
 Для `blocked` — обязателен явный вопрос хозяину.
 
 <!-- entries below -->
+
+- 2026-12-12 05:05 UTC · R-6.2 · review → done · Ревью 79e6a14: принято. (1) Контракты: `docs/llm-agent-contract.md` и `docs/architecture.md` не тронуты, бэкап про них ничего не обещает; API/MCP не менялись. (2) Тесты: `docker/verify-backup-restore.mjs` — настоящий restore в пустую БД, гонял его дважды в 05:00 и 05:01 UTC: 15/15 ok, exit 0, счётчики 48/134/134 совпали, индекс `uq_meal_plan_items_cell` вернулся и проверен на partial (`deleted_at IS NULL`); прежняя гонка readiness (два `pg_isready` подряд + `select 1` + контейнер жив) не повторилась. (3) Scope: только `docker/`, `scripts/`, `docs/` — ровно колонка задачи, приложение и compose не тронуты. Не блокирует: в комментарии `verify-backup-restore.mjs:269` осталось старое имя `--target scratch` (комментарий, не код), а сам verify-скрипт по-прежнему не подключён к гейтам — турбо-задача закрыла бы это, но `turbo.json` вне scope.
 
 - 2026-12-12 03:00 UTC · R-6.2 · todo → doing · Возврат из ревью 01:05: гонка readiness в `readBack` и в одноразовой ветке `restore.sh`, проверка индекса ячейки матчила pkey, `--target container` назван одноразовым, хотя это живой стек.
 
