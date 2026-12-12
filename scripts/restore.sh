@@ -11,9 +11,9 @@
 #                                            # see schemas and keeps restarting
 #        scripts/restore.sh <dump>           # load data + restart api
 #
-#   3. Into a throwaway container, without touching the live data (this is what
-#      docker/verify-backup-restore.mjs does automatically):
-#        scripts/restore.sh <dump> --target container
+#   3. Into a one-off throwaway container, without touching the live data (this
+#      is what docker/verify-backup-restore.mjs does automatically):
+#        scripts/restore.sh <dump> --target oneoff
 #
 # It never trusts the dump blindly: the custom-format archive is read with
 # `pg_restore --list` first, and the restore runs with `--exit-on-error` inside
@@ -53,8 +53,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case "$target_kind" in
-  container|scratch) ;;
-  *) echo "FAIL --target must be 'container' or 'scratch', got '$target_kind'" >&2; exit 1 ;;
+  container|oneoff) ;;
+  *)
+    echo "FAIL --target must be 'container' (the live stack) or 'oneoff' (a throwaway empty database), got '$target_kind'" >&2
+    exit 1
+    ;;
 esac
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -65,6 +68,27 @@ pg_service="${PG_SERVICE:-postgres}"
 fail() {
   echo "FAIL $*" >&2
   exit 1
+}
+
+wait_for_postgres() {
+  local container="$1" db="$2" started ready=no previous=no
+  started=$SECONDS
+  while (( SECONDS - started < 120 )); do
+    if docker exec "$container" pg_isready -U rationo -d "$db" >/dev/null 2>&1; then
+      if [[ "$previous" == "yes" ]] \
+        && docker exec "$container" psql -U rationo -d "$db" -tAc 'select 1' >/dev/null 2>&1 \
+        && [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" == "true" ]]; then
+        ready=yes
+        break
+      fi
+      previous=yes
+    else
+      previous=no
+    fi
+    sleep 0.5
+  done
+  [[ "$ready" == "yes" ]] || fail "$container: postgres did not become ready for '$db' within 120s"
+  echo "ok    $container is ready for '$db' after $(( SECONDS - started ))s"
 }
 
 [[ -f "$dump" ]] || fail "dump not found: $dump"
@@ -108,28 +132,23 @@ if [[ "$target_kind" == "container" ]]; then
     echo "ok    api restarted"
   fi
 else
-  # 'scratch': a throwaway postgres on a network of its own; nothing of the
-  # running stack is touched. Used by docker/verify-backup-restore.mjs.
-  name="rationo-restore-scratch-$$"
+  # 'oneoff': a throwaway postgres container; nothing of the running stack is
+  # touched. Used by docker/verify-backup-restore.mjs.
+  name="rationo-restore-oneoff-$$"
   cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
   trap cleanup EXIT
-  docker run -d --name "$name" -e POSTGRES_PASSWORD=scratch -e POSTGRES_USER=rationo -e POSTGRES_DB=scratch \
+  docker run -d --name "$name" -e POSTGRES_PASSWORD=oneoff -e POSTGRES_USER=rationo -e POSTGRES_DB=scratch \
     postgres:16-alpine >/dev/null
-  # Wait for the socket with check-then-pause. Not "if ...; then break; fi"
-  # followed by a check again: under `set -e` a failed command at the head of
-  # an if-condition still counts, and pg_isready exiting 1 during startup would
-  # abort the script before the loop finishes.
-  ready=no
-  for _ in $(seq 1 60); do
-    if docker exec "$name" pg_isready -U rationo -d scratch >/dev/null 2>&1; then
-      ready=yes
-      break
-    fi
-    sleep 1
-  done
-  [[ "$ready" == "yes" ]] || fail "scratch postgres did not start"
+  # Wait for the *final* server. The official image starts postgres once to run
+  # init (creating the database), stops it, and only then starts the server that
+  # stays. pg_isready answers "accepting connections" during that temporary
+  # init server too, so a single successful probe can happen right before the
+  # shutdown — pg_restore then dies with "the database system is shutting down".
+  # Readiness is therefore: two successful probes in a row, a real query works,
+  # and the container is still running after that. See wait_for_postgres.
+  wait_for_postgres "$name" scratch
   docker cp "$dump" "$name:/tmp/rationo-restore.dump" >/dev/null
-  # Read the archive listing first, in the scratch container: a damaged dump
+  # Read the archive listing first, in the throwaway container: a damaged dump
   # must be reported as "damaged dump", not as "postgres did not start".
   if ! listing="$(docker exec -i "$name" pg_restore --list /tmp/rationo-restore.dump 2>&1)"; then
     echo "$listing" >&2

@@ -8,9 +8,10 @@
 //   1. writes a known user + recipe with a recognizable marker into the dev
 //      database (docker/docker-compose.yml, the stack that is always up);
 //   2. runs scripts/backup.sh against that same database into a temp dir;
-//   3. restores the dump with scripts/restore.sh --target scratch into an
+//   3. restores the dump with scripts/restore.sh --target oneoff into an
 //      *empty* throwaway postgres container (nothing of the running stack is
-//      touched) and checks the marker is there with the same row counts;
+//      touched) and checks the marker is there with the same row counts and the
+//      live-cell unique index that makes a second meal in one cell a 409;
 //   4. proves the failure paths: a truncated dump and a checksum mismatch are
 //      both refused with a non-zero exit, not silently "restored";
 //   5. proves retention: KEEP=2 over three dumps leaves the two newest;
@@ -148,10 +149,10 @@ function main() {
       ok('dump is not a header-only stub', statSync(dumpPath).size + ' bytes');
     else bad('dump is not a header-only stub');
 
-    // 3. Restore into an empty database. restore.sh --target scratch proves
+    // 3. Restore into an empty database. restore.sh --target oneoff proves
     // the path an operator would take; a second, still-alive scratch container
     // is then loaded so the data can actually be read back.
-    const restored = restore(dumpPath, 'scratch');
+    const restored = restore(dumpPath, 'oneoff');
     if (restored.status === 0) ok('restore.sh into an empty database exits 0');
     else bad('restore.sh into an empty database exits 0', restored.stderr.trim().slice(0, 300));
     const tables = /(\d+) tables in public schema/.exec(restored.stdout)?.[1];
@@ -173,8 +174,12 @@ function main() {
           rows.users + '/' + rows.recipes + ' vs ' + users + '/' + recipes,
         );
       }
-      if (rows.constraint) ok('constraints came back too', rows.constraint);
-      else bad('constraints came back too');
+      if (rows.constraint === 'uq_meal_plan_items_cell')
+        ok('the live-cell unique index came back', rows.constraint);
+      else bad('the live-cell unique index came back', rows.constraint || 'not found');
+      if (rows.partial) ok('the cell index is still partial (deleted_at IS NULL)', rows.partial);
+      else
+        bad('the cell index is still partial (deleted_at IS NULL)', rows.partial || 'not partial');
     }
 
     // 4. A damaged backup is refused, not "restored".
@@ -182,7 +187,7 @@ function main() {
     cpSync(dumpPath, truncated);
     truncateSync(truncated, 3000);
     writeFileSync(truncated + '.sha256', hash(truncated));
-    const truncRun = restore(truncated, 'scratch');
+    const truncRun = restore(truncated, 'oneoff');
     if (
       truncRun.status !== 0 &&
       /not a complete pg_dump|end of file|too short|cannot read/i.test(
@@ -200,7 +205,7 @@ function main() {
     const bytes = readFileSync(tampered);
     bytes[Math.floor(bytes.length / 2)] ^= 0xff;
     writeFileSync(tampered, bytes);
-    const tamperRun = restore(tampered, 'scratch');
+    const tamperRun = restore(tampered, 'oneoff');
     if (tamperRun.status !== 0 && /checksum mismatch/i.test(tamperRun.stderr)) {
       ok('a dump that does not match its .sha256 is refused');
     } else {
@@ -248,12 +253,12 @@ function main() {
       'ps',
       '-a',
       '--filter',
-      'name=rationo-restore-scratch',
+      'name=rationo-restore-oneoff',
       '--format',
       '{{.Names}}',
     ]).stdout.trim();
-    if (!leftovers) ok('no scratch container left behind');
-    else bad('no scratch container left behind', leftovers);
+    if (!leftovers) ok('no throwaway restore container left behind');
+    else bad('no throwaway restore container left behind', leftovers);
   }
 
   console.log(failed === 0 ? '\nall checks ok' : '\n' + failed + ' check(s) failed');
@@ -283,13 +288,12 @@ function readBack(dumpPath) {
       bad('empty postgres container starts', started.stderr.trim().slice(0, 200));
       return null;
     }
-    for (let i = 0; i < 60; i += 1) {
-      if (
-        run('docker', ['exec', name, 'pg_isready', '-U', 'rationo', '-d', 'rationo']).status === 0
-      )
-        break;
-      sleepMs(500);
-    }
+    // Same trap as in restore.sh: on a fresh official-image container the init
+    // server answers pg_isready, then stops, then the real server starts. A
+    // single success here made pg_restore run into 'the database system is
+    // shutting down'. waitForPostgres() requires two successes in a row plus a
+    // real query and a still-running container.
+    if (!waitForPostgres(name, 'rationo')) return null;
     run('docker', ['cp', dumpPath, name + ':/tmp/dump']);
     const loaded = run('docker', [
       'exec',
@@ -326,15 +330,51 @@ function readBack(dumpPath) {
       users: q('select count(*) from users'),
       recipes: q('select count(*) from recipes'),
       audit: q('select count(*) from entity_changes'),
-      // The 409 guard of R-B1 lives in a partial unique index; a dump that lost
-      // it would restore data that the app can no longer protect.
+      // The 409 guard of R-B1 lives in the partial unique index
+      // uq_meal_plan_items_cell — not in the primary key. Anything UNIQUE would
+      // match the pkey, so ask for the exact name and verify it is partial.
       constraint: q(
-        `select indexname from pg_indexes where tablename = 'meal_plan_items' and indexdef like '%UNIQUE%' limit 1`,
+        `select indexname from pg_indexes where schemaname = 'public' and tablename = 'meal_plan_items' and indexname = 'uq_meal_plan_items_cell'`,
+      ),
+      partial: q(
+        `select 'where deleted_at IS NULL' from pg_indexes where schemaname = 'public' and tablename = 'meal_plan_items' and indexname = 'uq_meal_plan_items_cell' and indexdef like '%WHERE (deleted_at IS NULL)%'`,
       ),
     };
   } finally {
     run('docker', ['rm', '-f', name]);
   }
+}
+
+// Waits until the container serves its *final* postgres, not the temporary one
+// the official image starts for init. Two pg_isready successes in a row, a real
+// query, and a container that is still running afterwards. Returns true/false.
+function waitForPostgres(name, db, timeoutMs = 120000) {
+  const started = Date.now();
+  let previous = false;
+  while (Date.now() - started < timeoutMs) {
+    const ready =
+      run('docker', ['exec', name, 'pg_isready', '-U', 'rationo', '-d', db]).status === 0;
+    if (ready && previous) {
+      const query = run('docker', [
+        'exec',
+        name,
+        'psql',
+        '-U',
+        'rationo',
+        '-d',
+        db,
+        '-tAc',
+        'select 1',
+      ]);
+      const running =
+        run('docker', ['inspect', '-f', '{{.State.Running}}', name]).stdout.trim() === 'true';
+      if (query.status === 0 && running) return true;
+    }
+    previous = ready;
+    sleepMs(500);
+  }
+  bad('empty postgres container becomes ready', name + ' was not ready within 120s');
+  return false;
 }
 
 // Synchronous sleep that actually blocks: Atomics.wait is not allowed on the

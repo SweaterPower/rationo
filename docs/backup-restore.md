@@ -140,10 +140,17 @@ node docker/verify-backup-restore.mjs
 
 It writes a probe row into the dev database (`docker/docker-compose.yml`),
 dumps it, restores the dump into a throwaway empty `postgres:16-alpine`
-container, checks the probe row, row counts and the meal-slot unique index came
-back, proves a truncated dump and a wrong checksum are both refused, proves
-retention, and removes everything it created. It never restores into the
-self-hosted stack's own database.
+container, checks the probe row, row counts and the cell index
+`uq_meal_plan_items_cell` (the partial unique index that makes two live meals
+in one slot a 409 — checked by name, and by its `deleted_at IS NULL` condition,
+because the primary key is unique too and would prove nothing). It also proves
+a truncated dump and a wrong checksum are both refused, proves retention, and
+removes everything it created. It never restores into the self-hosted stack's
+own database. The throwaway target can be used by hand as well:
+
+```bash
+scripts/restore.sh <dump> --target oneoff   # throwaway database, live data untouched
+```
 
 Exit code 0 means "the backup I make today can be restored tomorrow". Run it
 after changing `backup.sh`/`restore.sh`; ideally also after an upgrade, so a
