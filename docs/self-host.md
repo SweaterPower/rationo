@@ -60,10 +60,13 @@ API key prompt: without the optional third-party keys recipe search falls back
 to TheMealDB and nutrition validation is skipped, which is a smaller feature
 set, not an error.
 
-If it exits with an error, it prints the stack's last 40 log lines first; the
-usual causes are a port already in use (set `WEB_PORT` / `API_PORT` in
-`docker/.env.selfhost`) or a container that never became healthy. Nothing is
-deleted on failure — fix what is printed and run the same command again.
+If it exits with an error, it says which step failed. When a container never
+becomes healthy, it also prints that container's last 40 log lines; when
+`docker compose up` itself fails (for example `address already in use`), the
+compose error is shown instead. The usual causes are a port already taken (set
+`WEB_PORT` / `API_PORT` in `docker/.env.selfhost`) or a container that never
+became healthy. Nothing is deleted on failure — fix what is printed and run the
+same command again.
 
 ### Settings you may want before the first start
 
@@ -122,7 +125,7 @@ code, rebuild, restart. Nothing in the database is touched by the update itself
 ```bash
 cd rationo
 git status                      # should be clean; commit or stash local edits
-node scripts/backup.sh          # 1. a backup you can come back to
+scripts/backup.sh               # 1. a backup you can come back to
 git pull                        # 2. new code
 node scripts/selfhost-up.mjs    # 3. rebuild + restart + wait for healthy
 ```
@@ -257,7 +260,7 @@ below).
 Rotating it is deliberate and immediate:
 
 1. **Back up first** — you are changing the key to a live database:
-   `node scripts/backup.sh`. (The data does not depend on the secret; the backup
+   `scripts/backup.sh`. (The data does not depend on the secret; the backup
    is here so a mistake in the file cannot lock you out of a working setup.)
 2. **Edit the file while the stack is stopped:**
    ```bash
@@ -306,9 +309,13 @@ NEXT_PUBLIC_API_URL=http://<the-host-ip>:3001/api
 Then run `node scripts/selfhost-up.mjs` again (the API URL is baked into the
 web image, so this is a rebuild).
 
-That also publishes Postgres and Redis on the network. Both refuse connections
-without credentials, but they do not belong on an untrusted network at all —
-if this machine is not behind a firewall or a NAT you trust, do not do it.
+That also publishes Postgres and Redis on the network, and you should know what
+stands behind them: Postgres needs the generated password, Redis has **no
+password at all** and accepts any client that can reach port 6379. Both belong
+on a private network only — if this machine is not behind a firewall or a NAT
+you trust, do not do it. If you only need the web app from your phone, the
+safer route is to keep the bind on `127.0.0.1` and reach it through that trusted
+network or an SSH tunnel.
 
 **There is no TLS and no login screen in front of Rationo yet.** That is the
 next step, for when you decide to expose it beyond your own machine (reverse
