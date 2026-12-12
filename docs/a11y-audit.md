@@ -166,7 +166,8 @@ real dialog still does.
 | Tabs and table | `ui-states.dom.test.tsx` | one selected tab, roving tabindex, `aria-controls`/`aria-labelledby`, ArrowRight switches panel; the week grid is a `table` with column/row headers and a name |
 | Profile form | `profile-form.dom.test.tsx` | every number field and the meals dropdown are found **by their label**, chip groups are named `group`s, add-a-chip inputs have names, chips toggle `aria-pressed`, save is announced (polite on success, alert on failure) |
 | Skip link | `shell-nav.dom.test.tsx` | the skip link is the first focusable element on the rendered shell, is hidden until focused (`sr-only` + `focus:not-sr-only`), and `#main-content` is the real `<main>` |
-| Current page | `shell-nav.dom.test.tsx` | `aria-current="page"` is on exactly the matching sidebar link for `/planner`, `/planner/plans/…` and `/planner/recipes`; on `/profile` the account link is the current one — but only where the shell is mounted, which today it is not (see the gap below) |
+| Current page | `shell-nav.dom.test.tsx` | `aria-current="page"` is on exactly the matching sidebar link for `/planner`, `/planner/plans/…` and `/planner/recipes`; on `/profile` exactly the account link is current and nothing else is |
+| Profile shell | `shell-nav.dom.test.tsx` | `/profile` rendered as layout + page has both nav landmarks, the skip link first and pointing at the real `<main id="main-content">` that contains the page |
 | Hover-revealed controls | `shell-nav.dom.test.tsx` | a control hidden until hover on the planner cards keeps its `focus-visible:opacity-*` twin, so Tab reaches it and it becomes visible |
 | Contrast | `a11y.test.ts` | the table above recomputed from `globals.css` |
 | Global CSS | `a11y.test.ts` | `:focus-visible` outline, `prefers-reduced-motion` |
@@ -230,14 +231,6 @@ are recorded above and stay valid as a one-off, not as a gate.
 
 ### Known gaps (not regressions, worth a task)
 
-- **`/profile` has no shell.** There is no `app/profile/layout.tsx`, and the
-  profile page renders its own `<div>` wrapper, so the sidebar, the **skip
-  link** and the account `aria-current` are simply absent on that page — found
-  while checking this task live in the browser (`nav[aria-label]` count 0,
-  no `a[href="#main-content"]`). The planner shell itself is correct; mounting
-  it on `/profile` (or giving the profile its own) changes how the page is
-  laid out, so it is a small separate task, recorded in the backlog, not a
-  side effect of an audit-test cleanup.
 - The dialog focus trap is a manual `querySelectorAll`, so a control rendered
   through a portal would fall out of it; the trap also listens on `document`,
   so two open dialogs would both close on one Escape.

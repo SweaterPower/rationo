@@ -100,6 +100,8 @@ export default function ProfilePage() {
   };
 
   return (
+    /* The shell — sidebar, skip link, `<main id="main-content">` — comes from
+       `app/profile/layout.tsx`; this page only lays out its own column. */
     <div className="max-w-2xl mx-auto p-6">
       <h1 className="text-2xl font-bold mb-6">Profile</h1>
 
