@@ -165,8 +165,9 @@ no API key prompt.
 ## Running it on your own machine (personal self-hosted)
 
 For everyday use on one machine — your own server or a home box — there is a
-separate stack that needs nothing but Docker and prints the URL when it is up.
-No editor, no secrets to invent, no Node.js on the host:
+separate stack that needs Docker and Node.js ≥ 22 (the launcher below is a Node
+script; everything else runs in containers) and prints the URL when it is up.
+No editor and no secrets to invent:
 
 ```bash
 git clone <repo> rationo && cd rationo
@@ -195,6 +196,9 @@ can reach). Ports already in use: change `WEB_PORT` / `API_PORT` in the same fil
 
 There is no TLS and no login in front of it yet — that is a later step, for when
 you decide to expose it.
+
+Updating, rolling back, where the data lives, changing `AUTH_SECRET`: the
+runbook is [docs/self-host.md](docs/self-host.md).
 
 **Backups.** Your data is one disk away from gone until you back it up:
 
