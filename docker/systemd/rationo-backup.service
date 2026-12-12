@@ -1,0 +1,31 @@
+[Unit]
+# Daily PostgreSQL backup of the Rationo self-hosted stack (backlog R-6.2).
+# PAIR: systemd/rationo-backup.timer fires this once a day.
+#
+# Install (root):
+#   sudo cp docker/systemd/rationo-backup.* /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now rationo-backup.timer
+#   systemctl list-timers rationo-backup.timer      # next run
+#   sudo systemctl start rationo-backup.service     # run one now
+#   journalctl -u rationo-backup.service -n 50      # what happened
+#
+# If the repo lives somewhere else, edit WorkingDirectory/ExecStart and
+# BackupDirectory below — systemd has no $PWD.
+
+Description=Rationo database backup (pg_dump)
+Documentation=file:///root/projects/rationo/docs/backup-restore.md
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/projects/rationo
+Environment=BACKUP_DIR=/root/projects/rationo/backups
+Environment=KEEP=14
+# flock: a manual run must not overlap the timer's run and write two dumps of
+# the same name / fight over retention. The lock is released when the unit ends.
+ExecStart=/usr/bin/flock -n /run/rationo-backup.lock /root/projects/rationo/scripts/backup.sh
+# If the machine was off at 03:15, the timer catches up on boot (Persistent=true).
+# Fail loudly in the journal, do not leave the unit in "activating" state.
+TimeoutStartSec=30min

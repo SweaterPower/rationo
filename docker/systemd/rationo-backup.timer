@@ -1,0 +1,18 @@
+[Unit]
+Description=Run the Rationo database backup daily
+Documentation=file:///root/projects/rationo/docs/backup-restore.md
+Requires=rationo-backup.service
+
+[Timer]
+# 03:15 UTC, not exactly midnight: midnight is when other machines also run
+# their cron jobs and when people are most likely to be rebooting.
+OnCalendar=*-*-* 03:15:00 UTC
+# If the machine was off at 03:15 (a laptop, a home server), run as soon as it
+# comes back instead of skipping the day.
+Persistent=true
+# Spread neighbouring units a little; harmless here, and polite to the disk.
+RandomizedDelaySec=300
+Unit=rationo-backup.service
+
+[Install]
+WantedBy=timers.target

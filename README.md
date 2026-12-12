@@ -196,6 +196,18 @@ can reach). Ports already in use: change `WEB_PORT` / `API_PORT` in the same fil
 There is no TLS and no login in front of it yet — that is a later step, for when
 you decide to expose it.
 
+**Backups.** Your data is one disk away from gone until you back it up:
+
+```bash
+scripts/backup.sh                         # one dump into ./backups
+node docker/verify-backup-restore.mjs     # prove it restores, into a throwaway DB
+```
+
+Daily backups are a systemd timer (`docker/systemd/rationo-backup.*`) or a
+cron line; restoring on the same machine or on a fresh one is
+`scripts/restore.sh <dump> --restart-api`. Full instructions, retention and the
+"new machine" walkthrough: [docs/backup-restore.md](docs/backup-restore.md).
+
 For reference and for CI:
 
 ```bash

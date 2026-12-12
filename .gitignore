@@ -3,6 +3,8 @@ dist/
 .next/
 .env
 .env.local
+# Local pg_dump output (scripts/backup.sh): may hold your data, never commit.
+backups/
 .env.*.local
 *.log
 .drizzle/
