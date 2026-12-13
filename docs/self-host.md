@@ -1,7 +1,8 @@
 # Running Rationo on your own machine
 
 Runbook for the personal self-hosted stack: one machine, one user, one
-command. Backlog task R-6.3.
+command. Backlog tasks R-6.3 and R-7.1 (going public behind the existing nginx
+on a VPS).
 
 This is the page to open when something has to change — updating, rolling back,
 finding the data, rotating the signing secret. It does not repeat the backup
@@ -16,7 +17,8 @@ where it matters.
 | Back up / restore | [backup-restore.md](backup-restore.md) |
 | Know where my data is | [Where the data lives](#where-the-data-lives) |
 | Change `AUTH_SECRET` (revoke all agent tokens) | [Changing AUTH_SECRET](#changing-auth_secret) |
-| Reach it from another device | [Network access](#network-access) |
+| Put it on the internet (VPS + your nginx) | [Public server](#public-server-vps-with-your-own-nginx) |
+| Reach it from another device on my network | [Network access](#network-access) |
 
 ## What you need
 
@@ -77,17 +79,22 @@ hand with just the keys you care about — the script fills the two secrets):
 |---|---|---|
 | `WEB_PORT` | `3000` | port of the UI |
 | `API_PORT` | `3001` | port of the API |
-| `POSTGRES_PORT`, `REDIS_PORT` | `5432`, `6379` | host ports of the databases (loopback only) |
-| `SELFHOST_BIND` | `127.0.0.1` | interface the ports are published on — see [Network access](#network-access) |
-| `NEXT_PUBLIC_API_URL` | `http://localhost:3001/api` | the API address the *browser* uses; baked into the web image at build time, so changing it needs a rebuild |
+| `SELFHOST_TLS` | `external` | how the outside reaches Rationo: TLS is terminated by your own nginx. It is the only accepted value — `caddy` or anything else makes the start script stop and say why, instead of starting a stack that fights nginx for 80/443 |
+| `SELFHOST_BIND` | `127.0.0.1` | kept for readability only: the UI and API ports are pinned to `127.0.0.1` in the compose file, and the generator resets this key to `127.0.0.1` if an old file says otherwise |
+| `NEXT_PUBLIC_API_URL` | empty | the API address the *browser* uses; empty means "the same address you opened the app on", which is right behind nginx and on a LAN alike. Only set it if the API lives on a different host |
+| — | — | Postgres and Redis no longer publish any host port (R-7.1). Database host-port lines in an old file are simply ignored |
 | `LOG_LEVEL` | `info` | api log verbosity |
 | `SPOONACULAR_API_KEY`, `USDA_FDC_API_KEY`, `EDAMAM_APP_ID`, `EDAMAM_APP_KEY`, `THEMEALDB_API_KEY` | empty | optional search/nutrition providers |
 
 `NEXT_PUBLIC_API_URL` is the one that trips people up: it is not read by the
-server, it is read by your browser. If the app opens but every action fails
-with a network error while `curl http://127.0.0.1:3001/api/health` is fine,
-that value points at an address the browser cannot reach. Set it, then run
-`node scripts/selfhost-up.mjs` again (it rebuilds).
+server, it is read by your browser. Leave it empty and the UI calls `/api` on
+the same address you opened it on — behind nginx that is your domain, on a LAN
+it is the box's address. That is why a fresh install needs no edit before it
+works. If the app opens but every action fails with a network error while
+`curl http://127.0.0.1:3001/api/health` is fine on the server, that setting was
+overridden to an address the browser cannot reach (a leftover
+`http://localhost:3001/api` from an older version is repaired automatically the
+next time the start script runs).
 
 ## Everyday commands
 
@@ -293,44 +300,192 @@ Notes:
   `rationo` role password matches it and tokens stay valid. Full walkthrough in
   [backup-restore.md](backup-restore.md).
 
+## Public server (VPS with your own nginx)
+
+This is the setup for the machine the owner actually deploys on: a VPS whose
+ports **80 and 443 already belong to nginx** (it serves `claw.kyokol.ru`). So
+Rationo does not terminate TLS and does not install a second proxy: the
+existing nginx keeps the certificate and forwards one domain to the stack.
+Caddy, Cloudflare Tunnel and friends are not part of this.
+
+What the stack does for it (backlog R-7.1, enforced by
+`node docker/verify-selfhost-compose.mjs`):
+
+- UI and API are published **on `127.0.0.1` only** — pinned in the compose
+  file, so a leftover `SELFHOST_BIND` cannot undo it.
+- **Postgres and Redis publish no host port at all.** Nothing outside docker
+  needs them.
+- The UI calls the API on **the same address the page was opened on** (`/api`),
+  so the browser traffic goes back through nginx with the certificate. No
+  domain is compiled into the image.
+- The API and its healthcheck talk to each other inside the container, never
+  through nginx — otherwise every health probe would have to pass the log in
+  screen that R-7.2 adds.
+- **Rationo does not trust `X-Forwarded-*` yet.** The API has no trust-proxy
+  switch, so the client address in its logs and rate-limit buckets is the one
+  nginx connects from. Do **not** add `proxy_set_header X-Forwarded-For` yet:
+  a client could then choose its own bucket. R-7.4/R-7.5 add real support.
+
+### Step 1 — start the stack
+
+```bash
+git clone <repo> rationo && cd rationo
+node scripts/selfhost-up.mjs
+```
+
+Expected: four containers healthy, and the last line names the proxy targets:
+
+```
+Rationo is up.
+  open   http://localhost:3000/
+  proxy  http://127.0.0.1:3000 and /api -> http://127.0.0.1:3001 (nginx; docs/self-host.md)
+```
+
+Check the promise, not the log:
+
+```bash
+node docker/verify-selfhost-compose.mjs --up
+```
+
+Expected, on top of the static checks: `ok the running stack publishes only web
+and api, only on loopback`. It fails if a database port is published, if
+anything listens on `0.0.0.0`, or if a container is not running.
+
+### Step 2 — DNS
+
+At your DNS provider, add an **A record** `<domain> -> <the VPS public IP>`
+(and `AAAA` only if the VPS really has a routeable IPv6 address). Expected:
+
+```bash
+dig +short <domain>
+# <the VPS public IP>
+```
+
+### Step 3 — the nginx server block
+
+Create `/etc/nginx/sites-available/rationo`:
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name <domain>;
+
+    # 10 MB: the API caps bodies at 100 KB, this only leaves room for headers.
+    client_max_body_size 10m;
+
+    # UI
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Deliberately no client-address forwarding: the API cannot tell a
+        # real proxy from a client yet (R-7.4).
+        proxy_set_header Connection        "";
+    }
+
+    # API (the UI calls this same-origin path)
+    location /api/ {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection        "";
+    }
+
+    # Loud and uncached: what you curl when the domain "does not work".
+    location = /api/health {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_set_header Host $host;
+        access_log off;
+    }
+}
+```
+
+Then:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/rationo /etc/nginx/sites-enabled/rationo
+sudo nginx -t                 # expected: syntax is ok / test is successful
+sudo systemctl reload nginx   # reload, not restart: claw.kyokol.ru stays up
+curl -I http://<domain>/      # expected: 200 (or a redirect the UI issues)
+curl http://<domain>/api/health
+# expected: {"status":"ok","timestamp":"..."}
+```
+
+> If the existing nginx has a catch-all `default_server` block (for example a
+> `server { listen 80 default_server; return 444; }` or one that proxies
+> `127.0.0.1:3000` to another app), make sure the Rationo blocks are matched by
+> `server_name`: request the domain, not the bare IP. If another app already
+> owns `127.0.0.1:3000` or `:3001`, set `WEB_PORT`/`API_PORT` in
+> `docker/.env.selfhost`, run the start script again, and update `proxy_pass`
+> to match — `docker/verify-selfhost-compose.mjs --up` will show the real ports.
+
+### Step 4 — certificate (certbot)
+
+```bash
+sudo apt install certbot python3-certbot-nginx   # once
+sudo certbot --nginx -d <domain>
+# choose "redirect" when asked; expected: "Congratulations! ... certificate
+# deployed" and the block above gains listen 443 ssl
+```
+
+Automatic renewal is installed by the package:
+
+```bash
+sudo systemctl status certbot.timer   # expected: active (waiting)
+sudo certbot renew --dry-run          # expected: "simulating renewal ... succeeded"
+curl -I https://<domain>/             # expected: 200, no certificate warning
+```
+
+The certificate is nginx's, not Rationo's: nothing in the stack reads it, and
+`docker compose down` does not touch it.
+
+### Step 5 — what to check when something is wrong
+
+| Symptom | Where to look |
+|---|---|
+| `502 Bad Gateway` from nginx | is the stack running? `docker compose -f docker/docker-compose.selfhost.yml --env-file docker/.env.selfhost ps`; then `node docker/verify-selfhost-compose.mjs --up` |
+| Page loads, every action fails | the browser is calling some other address. `NEXT_PUBLIC_API_URL` in `docker/.env.selfhost` must be empty; the start script repairs a leftover `http://localhost:3001/api` |
+| Health is fine, the UI is not | `curl -s http://127.0.0.1:3000/api/health` on the server — the UI path must reach the API through nginx, and the same request from outside proves the block matches |
+| Something listens on 0.0.0.0 | `ss -ltnp` on the VPS; compare with `docker/verify-selfhost-compose.mjs --up`. Postgres/Redis lines on `:5432`/`:6379` would be the bug |
+
 ## Network access
 
 By default **every port listens on `127.0.0.1` only**. "The stack is up" does
-not mean "it is on the internet": from another machine, nothing answers.
+not mean "it is on the internet": from another machine, nothing answers, and
+that is deliberate — the supported way to expose it is the nginx section above.
 
-To reach it from your phone or laptop on the same network, two lines go into
-`docker/.env.selfhost`:
+For a phone or laptop on the *same* network as the machine, the safe route is
+an SSH tunnel that keeps everything on loopback:
 
+```bash
+ssh -N -L 3000:127.0.0.1:3000 <user>@<the-host>
+# then open http://localhost:3000 on your device
 ```
-SELFHOST_BIND=0.0.0.0
-NEXT_PUBLIC_API_URL=http://<the-host-ip>:3001/api
-```
 
-Then run `node scripts/selfhost-up.mjs` again (the API URL is baked into the
-web image, so this is a rebuild).
+Do **not** publish the stack on `0.0.0.0` to get the same result. The compose
+file pins the UI and API to loopback on purpose, and the databases are no
+longer published at all precisely so that this shortcut cannot happen: Redis
+has no password and would accept any client that can reach it.
 
-That also publishes Postgres and Redis on the network, and you should know what
-stands behind them: Postgres needs the generated password, Redis has **no
-password at all** and accepts any client that can reach port 6379. Both belong
-on a private network only — if this machine is not behind a firewall or a NAT
-you trust, do not do it. If you only need the web app from your phone, the
-safer route is to keep the bind on `127.0.0.1` and reach it through that trusted
-network or an SSH tunnel.
-
-**There is no TLS and no login screen in front of Rationo yet.** That is the
-next step, for when you decide to expose it beyond your own machine (reverse
-proxy with a certificate, and then revisit auth). Until then, treat the stack
-as a tool for a trusted home network.
+**There is still no login screen in front of Rationo** (R-7.2 adds it). On a
+public VPS that means anyone who finds the domain reaches the API. Put it
+behind your nginx only on a machine you are happy to have touched, and keep the
+certificate in place — credentials and sessions are the next step.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
 | `selfhost-up` stops at "docker compose config rejected the stack" | the compose file or `.env.selfhost` is malformed; the error names the line. A value with spaces needs to be quoted. |
-| "address already in use" | another process on 3000/3001/5432/6379; change `WEB_PORT` / `API_PORT` / `POSTGRES_PORT` / `REDIS_PORT`. |
+| "address already in use" | another process holds 3000 or 3001 (on a VPS with nginx that is common); change `WEB_PORT` / `API_PORT` in `docker/.env.selfhost` and point `proxy_pass` at the new ports. |
 | api keeps restarting, logs say `FATAL: AUTH_SECRET is empty` | the secret line in `docker/.env.selfhost` is empty; fill it and restart. |
 | stack healthy but every request fails | either a password mismatch (the volume was initialised with another password — put the original `POSTGRES_PASSWORD` back) or `NEXT_PUBLIC_API_URL` points where the browser cannot reach. |
-| update changed behaviour of an old page | browser cache; hard refresh, or update the value and rebuild. |
+| update changed behaviour of an old page | browser cache; hard refresh. If it is the API address that moved, nothing needs rebuilding: it is decided at start-up. |
 | `docker/.env.selfhost` missing after `git pull` | it is git-ignored and stays; if it is gone, `selfhost-up` creates a new one — but the database volume still has the old password, so restore the file from a copy first. |
 
 ## Related

@@ -54,11 +54,29 @@ if (!existsSync(composeFile) || !existsSync(join(repoRoot, 'docker', 'Dockerfile
     'Run this from the Rationo repository root.',
   );
 }
+for (const helper of ['web-api-url-boot.mjs', 'web-api-url-cli.mjs']) {
+  if (!existsSync(join(repoRoot, 'docker', helper))) {
+    fail(
+      'docker/' + helper + ' is missing',
+      'The web image copies it in to decide the API address at run time (R-7.1).',
+    );
+  }
+}
 
-const env = ensureSelfhostEnv();
+let env;
+try {
+  env = ensureSelfhostEnv();
+} catch (err) {
+  // An unsupported SELFHOST_TLS (e.g. "caddy" from the older plan) is a
+  // configuration decision, not a crash: say what to write instead.
+  fail('the env file says ' + (err && err.message ? err.message : String(err)));
+}
 console.log(
   env.created ? 'ok   created ' + env.path + ' with fresh secrets' : 'ok   using ' + env.path,
 );
+if (env.normalized.length > 0) {
+  console.log('ok   repaired ' + env.normalized.join(', ') + ' (behind nginx both are fixed)');
+}
 
 // "config" first: a typo in the compose file fails here with a readable
 // message, instead of a half-built stack three minutes later.
@@ -123,6 +141,13 @@ const bind =
   values.SELFHOST_BIND && values.SELFHOST_BIND !== '0.0.0.0' ? values.SELFHOST_BIND : 'localhost';
 console.log('\nRationo is up.');
 console.log('  open   http://' + bind + ':' + (values.WEB_PORT || '3000') + '/');
+console.log(
+  '  proxy  http://127.0.0.1:' +
+    (values.WEB_PORT || '3000') +
+    ' and /api -> http://127.0.0.1:' +
+    (values.API_PORT || '3001') +
+    ' (nginx; docs/self-host.md)',
+);
 console.log('  data   named volumes rationo-selfhost_pgdata and rationo-selfhost_redisdata');
 console.log(
   '  stop   docker compose -f docker/docker-compose.selfhost.yml --env-file docker/.env.selfhost down',

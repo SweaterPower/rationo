@@ -8,11 +8,13 @@
 //
 // Usage:
 //   node docker/verify-selfhost-compose.mjs
+//   node docker/verify-selfhost-compose.mjs --up   # also checks the running
+//                                                  # stack's port bindings
 //
 // Exits 0 and prints one line per check, exits 1 if any invariant is broken.
 // No dependencies, does not start anything.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -64,8 +66,6 @@ const SAMPLE_ENV = [
   'AUTH_SECRET=' + 'e5f6a7b8'.repeat(8),
   'WEB_PORT=3080',
   'API_PORT=3081',
-  'POSTGRES_PORT=5480',
-  'REDIS_PORT=6480',
   'NEXT_PUBLIC_API_URL=http://example-box:3081/api',
   '',
 ].join('\n');
@@ -135,35 +135,147 @@ check('database and cache data live in named volumes, never a bind mount', () =>
   }
 });
 
-check('nothing is reachable from outside the machine by default', () => {
-  const text = readFileSync(selfhostCompose, 'utf8');
-  assert(text.indexOf('SELFHOST_BIND:-127.0.0.1') !== -1, 'ports must default to 127.0.0.1');
-  const published = [];
-  for (const name of Object.keys(services)) {
-    const ports = services[name].ports || [];
-    for (const port of ports)
-      published.push({ name: name, published: port.published, host_ip: port.host_ip });
+// R-7.1: only the UI and the API are reachable at all, only through the
+// loopback the existing nginx proxies to, and below those two the stack has no
+// door. A published postgres/redis (or an API bound to 0.0.0.0) is invisible
+// in `docker compose ps` until it is being abused.
+const NON_PUBLIC = ['postgres', 'redis'];
+
+function publishedPorts(conf) {
+  const out = [];
+  for (const name of Object.keys(conf.services || {})) {
+    for (const port of conf.services[name].ports || []) {
+      out.push({ name: name, published: port.published, host_ip: port.host_ip });
+    }
   }
+  return out;
+}
+
+check('the database and the cache publish nothing outside the stack', () => {
+  const published = publishedPorts(config);
+  for (const port of published) {
+    assert(
+      NON_PUBLIC.indexOf(port.name) === -1,
+      port.name + ' publishes ' + port.published + ' — it used to be loopback, now it must be none',
+    );
+  }
+  for (const name of NON_PUBLIC) {
+    assert(!(services[name].ports || []).length, name + ' still has a ports: entry');
+  }
+  // A mapping that only appears inside a comment is still gone; one in the
+  // `ports:` list is not.
+  const text = readFileSync(selfhostCompose, 'utf8');
+  const live = text
+    .split('\n')
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n');
+  for (const variable of ['POSTGRES_PORT', 'REDIS_PORT']) {
+    const hostMapping = new RegExp('\\${' + variable + '\\}:[0-9]+');
+    assert(
+      !hostMapping.test(live),
+      'compose still publishes ' + variable + '; the host port is gone, not remapped',
+    );
+  }
+});
+
+check('only web and api are published, and only on loopback', () => {
+  const text = readFileSync(selfhostCompose, 'utf8');
   assert(
-    published.length >= 4,
-    'expected the four services to publish a port, got ' + published.length,
+    /'127\.0\.0\.1:/.test(text),
+    'ports must be pinned to 127.0.0.1 in the file, not taken from the env',
+  );
+  const published = publishedPorts(config);
+  const names = published.map((p) => p.name).sort();
+  assert(
+    names.join(',') === 'api,web',
+    'expected exactly api and web to publish a port, got ' + (names.join(',') || 'none'),
   );
   for (const port of published) {
     assert(
       port.host_ip === '127.0.0.1',
       port.name + ' publishes on ' + (port.host_ip || '0.0.0.0'),
     );
+    assert(port.published, port.name + ' has a host port entry with no published port');
   }
-  // The sample env moves every port: the mapping must follow the env.
+  // The sample env moves both ports: the mapping must follow the env.
   const byName = {};
   for (const port of published) byName[port.name] = String(port.published);
   assert(byName.web === '3080', 'WEB_PORT is not honoured: web publishes ' + byName.web);
   assert(byName.api === '3081', 'API_PORT is not honoured: api publishes ' + byName.api);
+});
+
+check('a stray SELFHOST_BIND=0.0.0.0 cannot open the stack to the world', () => {
+  // The runbook used to tell the operator to set exactly this to reach the
+  // app from a phone. Behind nginx it would publish the API next to the proxy,
+  // so the generator repairs it; composition with something else must not
+  // silently re-open it either.
+  const config = composeConfig(selfhostCompose, SAMPLE_ENV + 'SELFHOST_BIND=0.0.0.0\n');
+  for (const port of publishedPorts(config)) {
+    assert(
+      port.host_ip !== '0.0.0.0' && port.host_ip !== '::',
+      port.name + ' followed SELFHOST_BIND=0.0.0.0 instead of staying on loopback',
+    );
+  }
+});
+
+check('nothing in the stack trusts X-Forwarded-* until the API can', () => {
+  // Hono has no trust-proxy switch, so the API would take a client's
+  // X-Forwarded-For at face value (rate-limit keys are derived from it). The
+  // safe default is: the proxy must not pass it, and the stack must not
+  // pretend it is configured. When R-7.4/R-7.5 add real support, this check
+  // is the place that flips.
+  const text = readFileSync(selfhostCompose, 'utf8');
   assert(
-    byName.postgres === '5480',
-    'POSTGRES_PORT is not honoured: postgres publishes ' + byName.postgres,
+    text.indexOf('TRUST_PROXY') === -1,
+    'compose sets a trust-proxy switch the API does not implement',
   );
-  assert(byName.redis === '6480', 'REDIS_PORT is not honoured: redis publishes ' + byName.redis);
+  // Where the risk actually lives: the rate limiter keys on a client-supplied
+  // header when there is no user yet.
+  const limiter = readFileSync(
+    join(repoRoot, 'apps', 'api', 'src', 'middleware', 'rate-limit.ts'),
+    'utf8',
+  );
+  // The one existing use is the literal below: after auth has failed there is
+  // no user, and the header only keeps unrelated anonymous callers in separate
+  // buckets. Trust-proxy support would look different — an option, or the
+  // header consulted for the *authenticated* key / remote address.
+  const trusted = [];
+  if (/forwardedFor|remoteAddress|clientIp|trustedProxies|trustProxy/i.test(limiter)) {
+    trusted.push('rate-limit.ts');
+  }
+  if (!/c\.req\.header\('x-forwarded-for'\)/.test(limiter)) {
+    trusted.push('rate-limit.ts (header source changed)');
+  }
+  assert(
+    trusted.length === 0,
+    'trust-proxy support appeared in ' +
+      trusted.join(', ') +
+      ' — update this check, ' +
+      'the compose comments and docs/self-host.md together',
+  );
+  // nginx must not be taught to forward the header either, as long as the API
+  // would believe it.
+  const runbook = readFileSync(join(repoRoot, 'docs', 'self-host.md'), 'utf8');
+  // "Do **not** add proxy_set_header X-Forwarded-For" is the opposite of a
+  // directive. Count the directive only inside a fenced nginx block, and only
+  // on a line that is not a comment and whose sentence does not forbid it.
+  const fenced = runbook.split('\n');
+  let inNginx = false;
+  let proxyDirective = false;
+  for (const line of fenced) {
+    if (/^\s*```/.test(line)) {
+      inNginx = /^\s*```nginx/.test(line);
+      continue;
+    }
+    if (!inNginx || /^\s*#/.test(line)) continue;
+    if (/proxy_set_header\s+X-Forwarded-For/i.test(line)) proxyDirective = true;
+  }
+  if (proxyDirective) {
+    assert(
+      /proxy_set_header\s+X-Forwarded-For[^;]*\$remote_addr\s*;/i.test(runbook),
+      'docs/self-host.md forwards X-Forwarded-For without pinning it to $remote_addr',
+    );
+  }
 });
 
 check('every service has a healthcheck that means something, and restarts', () => {
@@ -177,6 +289,10 @@ check('every service has a healthcheck that means something, and restarts', () =
   assert(
     apiTest.indexOf('healthcheck-api.mjs') !== -1,
     'api healthcheck must read the database, not only /api/health',
+  );
+  assert(
+    apiTest.indexOf('http://localhost:3001') !== -1,
+    'api healthcheck must probe the container itself, not go back out through nginx',
   );
   const webTest = [].concat(services.web.healthcheck.test).join(' ');
   assert(/127\.0\.0\.1:3000/.test(webTest), 'web healthcheck does not fetch the server');
@@ -199,10 +315,26 @@ check('api and web wait for their dependencies to be healthy', () => {
 });
 
 check('the browser gets the address the operator actually opened', () => {
+  // Build argument: still honoured, so a deliberately fixed URL keeps working.
   const args = (services.web.build && services.web.build.args) || {};
   assert(
     String(args.NEXT_PUBLIC_API_URL || '').indexOf('example-box:3081') !== -1,
     'NEXT_PUBLIC_API_URL is not passed through: got ' + JSON.stringify(args.NEXT_PUBLIC_API_URL),
+  );
+  // Runtime: without an explicit value the web server answers each request
+  // with its own origin, which behind nginx is the domain — the reason a
+  // fresh install needs no edit before it works over HTTPS.
+  const webEnv = (services.web && services.web.environment) || {};
+  assert(
+    Object.prototype.hasOwnProperty.call(webEnv, 'NEXT_PUBLIC_API_URL') ||
+      webEnv.NEXT_PUBLIC_API_URL === '',
+    'web must receive NEXT_PUBLIC_API_URL at runtime (empty = same origin)',
+  );
+  assert(
+    webEnv.NEXT_PUBLIC_API_URL === '' ||
+      webEnv.NEXT_PUBLIC_API_URL === 'http://example-box:3081/api',
+    'the runtime API URL is neither the env value nor "same origin": ' +
+      JSON.stringify(webEnv.NEXT_PUBLIC_API_URL),
   );
 });
 
@@ -248,6 +380,16 @@ check('the env generator creates the secrets once and never rewrites them', () =
       });
     };
     const path = join(dir, 'docker', '.env.selfhost');
+    // A run that may fail: its exit status and message are the point. The
+    // extra entries are argv, which the generator ignores — the file on disk
+    // is what it validates.
+    const runMaybeFail = function (extra) {
+      const result = spawnSync(process.execPath, [copy].concat(extra || []), {
+        encoding: 'utf8',
+        env: Object.assign({}, process.env),
+      });
+      return { status: result.status, stdout: result.stdout || '', stderr: result.stderr || '' };
+    };
 
     const first = run();
     assert(first.indexOf('created') !== -1, 'first run did not create the file: ' + first);
@@ -272,11 +414,74 @@ check('the env generator creates the secrets once and never rewrites them', () =
     );
     assert(/^[0-9a-f]+$/.test(parsed.AUTH_SECRET || ''), 'AUTH_SECRET must be hex');
 
+    // R-7.1: a fresh file is already the proxied shape — loopback, no host
+    // ports for the databases, "same origin" for the browser.
+    assert(
+      parsed.SELFHOST_BIND === '127.0.0.1',
+      'generated SELFHOST_BIND is ' + parsed.SELFHOST_BIND,
+    );
+    assert(parsed.NEXT_PUBLIC_API_URL === '', 'generated NEXT_PUBLIC_API_URL must be empty');
+    assert(!('POSTGRES_PORT' in parsed), 'the generated file still has POSTGRES_PORT');
+    assert(!('REDIS_PORT' in parsed), 'the generated file still has REDIS_PORT');
+    assert(created.indexOf('0.0.0.0') === -1, 'the generated file contains 0.0.0.0');
+    assert(parsed.SELFHOST_TLS === 'external', 'the generated file must say SELFHOST_TLS=external');
+
     writeFileSync(path, created.replace(/^AUTH_SECRET=.*$/m, 'AUTH_SECRET='));
     const repaired = run();
     assert(repaired.indexOf('filled') !== -1, 'a blank AUTH_SECRET was not repaired: ' + repaired);
 
     const before = readFileSync(path, 'utf8');
+    const beforeParsed = {};
+    for (const line of before.split('\n')) {
+      const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
+      if (match) beforeParsed[match[1]] = match[2];
+    }
+
+    // A pre-R-7.1 file: the runbook used to tell the operator to set exactly
+    // these two lines to reach the app over the LAN. After an update they must
+    // be repaired, not honoured — otherwise the API is published next to
+    // nginx, on every interface, outside the proxy.
+    writeFileSync(
+      path,
+      before
+        .replace(/^SELFHOST_BIND=.*$/m, 'SELFHOST_BIND=0.0.0.0')
+        .replace(/^NEXT_PUBLIC_API_URL=.*$/m, 'NEXT_PUBLIC_API_URL=http://192.168.1.20:3001/api'),
+    );
+    const legacy = run();
+    assert(legacy.indexOf('repaired') !== -1, 'a legacy bind was not reported: ' + legacy);
+    const repairedText = readFileSync(path, 'utf8');
+    const fixed = {};
+    for (const line of repairedText.split('\n')) {
+      const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
+      if (match) fixed[match[1]] = match[2];
+    }
+    assert(fixed.SELFHOST_BIND === '127.0.0.1', 'legacy bind survived: ' + fixed.SELFHOST_BIND);
+    assert(fixed.NEXT_PUBLIC_API_URL === '', 'legacy NEXT_PUBLIC_API_URL survived');
+    assert(
+      fixed.POSTGRES_PASSWORD === beforeParsed.POSTGRES_PASSWORD &&
+        fixed.AUTH_SECRET === beforeParsed.AUTH_SECRET,
+      'repairing the bind/URL must not touch the secrets',
+    );
+    const againRun = run();
+    assert(againRun.indexOf('left untouched') !== -1, 'a repaired file was rewritten again');
+    assert(readFileSync(path, 'utf8') === repairedText, 'a repaired file changed on the next run');
+
+    // SELFHOST_TLS has exactly one value. "caddy" is what the older, wider
+    // plan said; it must fail loudly and leave the file alone, not start a
+    // stack that believes TLS is its job.
+    writeFileSync(path, repairedText.replace(/^SELFHOST_TLS=.*$/m, 'SELFHOST_TLS=caddy'));
+    const refused = runMaybeFail([]);
+    assert(refused.status !== 0, 'SELFHOST_TLS=caddy was accepted — Caddy must not be a mode');
+    assert(
+      /not supported/.test(refused.stderr + refused.stdout),
+      'the refusal does not explain itself: ' + (refused.stderr || refused.stdout),
+    );
+    assert(
+      readFileSync(path, 'utf8').indexOf('SELFHOST_TLS=caddy') !== -1,
+      'a refused SELFHOST_TLS must leave the file untouched',
+    );
+    writeFileSync(path, repairedText);
+
     const forced = run('--force');
     assert(forced.indexOf('rotated') !== -1, '--force did not rotate: ' + forced);
     assert(readFileSync(path, 'utf8') !== before, '--force left the file unchanged');
@@ -305,6 +510,77 @@ check('the selfhost env file is never committed', () => {
   );
   assert(!/^!\.env\.selfhost$/m.test(ignore), 'docker/.gitignore un-ignores .env.selfhost');
 });
+
+// The rendered config says where ports *would* be published; the kernel says
+// where they *are*. \"--up\" closes that gap on an operator's VPS, where
+// something else may hold the port or an older stack may still be running:
+//
+//   node docker/verify-selfhost-compose.mjs --up
+//
+// It reads the selfhost project's containers and fails on: a database or cache
+// port published at all, anything published on a non-loopback address, any
+// container not running, and any port on the host that answers on a public
+// interface while belonging to this project.
+function checkRunningStack(name) {
+  let psOut = '';
+  try {
+    psOut = execFileSync(
+      'docker',
+      [
+        'ps',
+        '-a',
+        '--filter',
+        'label=com.docker.compose.project=' + config.name,
+        '--format',
+        '{{json .}}',
+      ],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+  } catch (err) {
+    throw new Error('docker ps failed: ' + (err.stderr || err.message).toString().trim());
+  }
+  const rows = psOut
+    .split('\n')
+    .filter((line) => line.trim().startsWith('{'))
+    .map((line) => JSON.parse(line));
+  assert(rows.length > 0, 'the stack (' + config.name + ') is not running — start it first');
+  const broken = [];
+  for (const row of rows) {
+    if (row.State !== 'running') broken.push(row.Service + ' is ' + row.State);
+    if (NON_PUBLIC.indexOf(row.Service) !== -1 && String(row.Ports || '').indexOf('->') !== -1) {
+      broken.push(row.Service + ' publishes ' + row.Ports);
+    }
+  }
+  assert(broken.length === 0, broken.join('; '));
+
+  // \"docker ps\" shows 127.0.0.1:3001->3001/tcp for a loopback publish and
+  // 0.0.0.0:3001->3001/tcp otherwise. Only the former is allowed.
+  const published = [];
+  for (const row of rows) {
+    for (const part of String(row.Ports || '').split(',')) {
+      const match = /^\s*(\d+\.\d+\.\d+\.\d+|::|\[[^\]]+\]):(\d+)->/.exec(part.trim());
+      if (match) published.push({ service: row.Service, hostIp: match[1], port: match[2] });
+    }
+  }
+  assert(published.length > 0, 'no published ports at all — nginx would have nothing to proxy to');
+  const exposed = published.filter((p) => p.hostIp !== '127.0.0.1' && p.hostIp !== '::1');
+  assert(
+    exposed.length === 0,
+    'published outside loopback: ' + exposed.map((p) => p.service + ' on ' + p.hostIp).join(', '),
+  );
+  console.log(
+    '     running: ' +
+      rows.length +
+      ' containers, published ' +
+      published.map((p) => p.hostIp + ':' + p.port).join(', '),
+  );
+}
+
+if (process.argv.includes('--up')) {
+  check('the running stack publishes only web and api, only on loopback', () =>
+    checkRunningStack('running stack'),
+  );
+}
 
 if (failures > 0) {
   console.log('\n' + failures + ' check(s) failed.');

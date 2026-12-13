@@ -28,9 +28,25 @@
 # The project name below keeps those volume names stable across updates.
 # `down` keeps them; only `down -v` deletes the database.
 #
-# Not in scope here (R-6.3 documents it, later steps add it): a TLS-terminating
-# reverse proxy and exposure to the internet. Everything listens on 127.0.0.1
-# unless SELFHOST_BIND is set.
+# Going public on a VPS (backlog R-7.1). Ports 80/443 on that box already
+# belong to the nginx that serves claw.kyokol.ru, so Rationo does not try to
+# terminate TLS itself and does not install a second reverse proxy: the
+# existing nginx forwards `domain -> 127.0.0.1:3000` and `domain/api ->
+# 127.0.0.1:3001` and holds the certificate (certbot). Consequently:
+#
+#   * SELFHOST_BIND is pinned to 127.0.0.1 below — nginx is the only thing
+#     that may reach the stack, and verify-selfhost-compose.mjs fails the build
+#     if a .env file talks it into 0.0.0.0;
+#   * Postgres and Redis have no host port at all: nothing outside docker
+#     needs them, and a cache answering on 0.0.0.0 is how machines get owned;
+#   * the API and healthchecks talk over container-internal URLs, so they are
+#     not sent through nginx (and not through the login screen R-7.2 adds);
+#     for the same reason the browser is told "same origin", never an inner
+#     port, and a rule that sends 127.0.0.1:3000/3001 itself must place the
+#     Rationo blocks *before* it (docs/self-host.md).
+# Rationo itself does not trust X-Forwarded-* yet: the API has no
+# trust-proxy switch, and adding one is apps/api (R-7.4/R-7.5). nginx must not
+# pass the client's X-Forwarded-For until then — see docs/self-host.md.
 
 name: rationo-selfhost
 
@@ -42,10 +58,10 @@ services:
       POSTGRES_USER: rationo
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: rationo
-    # Loopback only. One personal machine, but a database on 0.0.0.0 is one
-    # VPN or firewall mistake away from the internet; there is no reason for it.
-    ports:
-      - '${SELFHOST_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432'
+    # Deliberately no `ports`: the API reaches the database over the compose
+    # network, and a published one is a VPN or firewall mistake away from the
+    # internet. The old host-port mapping is gone (R-7.1), not remapped —
+    # nothing on the host needs it.
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -61,8 +77,8 @@ services:
   redis:
     image: redis:7-alpine
     command: ['redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec']
-    ports:
-      - '${SELFHOST_BIND:-127.0.0.1}:${REDIS_PORT:-6379}:6379'
+    # No host port either, and Redis has no password: only the API inside the
+    # compose network may reach it.
     volumes:
       - redisdata:/data
     healthcheck:
@@ -81,7 +97,9 @@ services:
       target: api
     image: rationo-api:prod
     ports:
-      - '${SELFHOST_BIND:-127.0.0.1}:${API_PORT:-3001}:3001'
+      # Pinned on purpose: a leftover `SELFHOST_BIND` in the env file (the old
+      # LAN instructions set 0.0.0.0) must not publish the API next to nginx.
+      - '127.0.0.1:${API_PORT:-3001}:3001'
     environment:
       NODE_ENV: production
       PORT: '3001'
@@ -114,8 +132,10 @@ services:
     command: ['node', 'apps/api/dist/index.js']
     healthcheck:
       # Reads a real table: "healthy" means the database answers, not that the
-      # port is open.
-      test: ['CMD', 'node', '/app/docker/healthcheck-api.mjs']
+      # port is open. The base URL is this container's own published port;
+      # `localhost` rather than 127.0.0.1 because on the VPS the API's
+      # 127.0.0.1:3001 is nginx (and, after R-7.2, the login screen).
+      test: ['CMD', 'node', '/app/docker/healthcheck-api.mjs', 'http://localhost:3001']
       interval: 15s
       timeout: 5s
       retries: 5
@@ -129,15 +149,23 @@ services:
       dockerfile: docker/Dockerfile.prod
       target: web
       args:
-        # Baked in at build time: the URL the *browser* uses.
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001/api}
+        # Build-time value, inlined into the browser bundle. Empty by default:
+        # the runtime value below then resolves to "same origin", so a fresh
+        # install works over whatever name it is opened with, with no rebuild.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
     image: rationo-web:prod
     ports:
-      - '${SELFHOST_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000'
+      - '127.0.0.1:${WEB_PORT:-3000}:3000'
     environment:
       NODE_ENV: production
       PORT: '3000'
       HOSTNAME: '0.0.0.0'
+      # Same origin the browser was opened on (behind nginx this is the
+      # domain, not an inner port): the UI's own calls to /api go back out
+      # through nginx and arrive with the certificate. Forwarded by the
+      # server, so a *.env file or a changed domain does not need a rebuild.
+      # At an address like `http://box:3000` this resolves to that origin too.
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
     depends_on:
       api:
         condition: service_healthy

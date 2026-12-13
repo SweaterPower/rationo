@@ -188,14 +188,18 @@ Your data lives in the named volumes `rationo-selfhost_pgdata` and
 (just run the same command again) keep everything. `down` keeps the volumes;
 only `down -v` deletes the database.
 
-By default every port listens on `127.0.0.1` only. To reach the app from
-another device, set `SELFHOST_BIND=0.0.0.0` and, if the web port is not
-3000/API port not 3001, also `NEXT_PUBLIC_API_URL=http://<host>:<api-port>/api` in
-`docker/.env.selfhost` before the first start (the browser needs an address it
-can reach). Ports already in use: change `WEB_PORT` / `API_PORT` in the same file.
+By default only the UI and the API are published, and only on `127.0.0.1`;
+Postgres and Redis publish nothing. That is on purpose: the supported way to
+put it on the internet is an existing nginx in front of `127.0.0.1:3000` and
+`/api` → `127.0.0.1:3001` (VPS, your own certificate) — step-by-step in
+[docs/self-host.md](docs/self-host.md#public-server-vps-with-your-own-nginx).
+The browser is told to call "/api" on whatever address it opened the app on, so
+no domain is baked into the image. For another device on the same network, use
+an SSH tunnel rather than publishing the ports. Ports already in use: change
+`WEB_PORT` / `API_PORT` in `docker/.env.selfhost`.
 
-There is no TLS and no login in front of it yet — that is a later step, for when
-you decide to expose it.
+There is no login screen in front of it yet (that is R-7.2) — behind nginx, put
+it up only on a machine you are willing to have touched.
 
 Updating, rolling back, where the data lives, changing `AUTH_SECRET`: the
 runbook is [docs/self-host.md](docs/self-host.md).

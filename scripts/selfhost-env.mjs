@@ -18,6 +18,8 @@
 //     "password authentication failed".
 //   * Empty values in the file are filled (a half-written file from a crashed
 //     first run), so "exists but broken" still starts.
+//   * The one key that is repaired is SELFHOST_BIND: a pre-R-7.1 file may say
+//     0.0.0.0 (see ensureSelfhostEnv).
 //   * --force is the deliberate rotation: it changes both secrets, and the
 //     operator is told the database password in the volume stays the old one.
 
@@ -43,15 +45,34 @@ const REQUIRED = {
 };
 
 // Every key the stack reads, with the value used when it is absent.
+//
+// POSTGRES_PORT and REDIS_PORT are gone (R-7.1): the database and the cache no
+// longer publish a host port. SELFHOST_BIND stays, but only ever with the
+// loopback value below — verify-selfhost-compose.mjs rejects anything else,
+// because behind nginx the only thing that may reach the stack is nginx.
+// NEXT_PUBLIC_API_URL is empty on purpose: the web server then hands the
+// browser the same origin it was opened on, which is what a proxied install
+// needs and what a fresh `http://box:3000` install needs too.
 const DEFAULTS = {
   API_PORT: '3001',
   WEB_PORT: '3000',
-  POSTGRES_PORT: '5432',
-  REDIS_PORT: '6379',
   SELFHOST_BIND: '127.0.0.1',
-  NEXT_PUBLIC_API_URL: 'http://localhost:3001/api',
+  NEXT_PUBLIC_API_URL: '',
   LOG_LEVEL: 'info',
+  // This stack has exactly one way out: TLS terminated by the operator's own
+  // nginx, Rationo listening on 127.0.0.1 behind it. No Caddy, no tunnel —
+  // ports 80/443 on the VPS are taken, and a second certificate manager would
+  // fight nginx for them. The value is written into the file so the operator
+  // can see the decision, and verified so that `caddy` in an env file (from an
+  // older, wider plan) fails loudly instead of starting a stack that believes
+  // it is serving TLS, or a half-updated one that was neither.
+  SELFHOST_TLS: 'external',
 };
+
+// Any other value is an error, not a silent downgrade: a stack that thinks TLS
+// is its job would listen on 443 next to nginx; one that thinks it can skip the
+// proxy would publish plain HTTP on the internet.
+export const TLS_MODES = ['external'];
 
 const OPTIONAL = [
   'SPOONACULAR_API_KEY',
@@ -60,6 +81,22 @@ const OPTIONAL = [
   'EDAMAM_APP_ID',
   'EDAMAM_APP_KEY',
 ];
+
+// What docker/web-api-url-cli.mjs will decide at run time: '' means "same
+// origin", an absolute URL means the operator meant that exact address. The
+// generator has to agree with it, or the file and the container disagree.
+export function decideApiUrl(raw) {
+  const value = (raw || '').trim();
+  if (value === '' || value.startsWith('/')) return '';
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return '';
+  }
+  if (url.port && url.port !== '443' && url.port !== '80') return '';
+  return value;
+}
 
 // Parses KEY=value lines. Deliberately not a shell parser: this file is written
 // by this script only, so nothing quoted or multiline needs to survive.
@@ -85,15 +122,10 @@ function render(values) {
     lines.push('');
   }
   lines.push('# Published ports (loopback only) and the address the browser uses.');
-  for (const key of [
-    'SELFHOST_BIND',
-    'WEB_PORT',
-    'API_PORT',
-    'POSTGRES_PORT',
-    'REDIS_PORT',
-    'NEXT_PUBLIC_API_URL',
-    'LOG_LEVEL',
-  ]) {
+  lines.push('# How the outside reaches the stack: only through the existing nginx.');
+  lines.push('SELFHOST_TLS=' + (values.SELFHOST_TLS ?? DEFAULTS.SELFHOST_TLS));
+  lines.push('');
+  for (const key of ['SELFHOST_BIND', 'WEB_PORT', 'API_PORT', 'NEXT_PUBLIC_API_URL', 'LOG_LEVEL']) {
     lines.push(key + '=' + (values[key] ?? DEFAULTS[key]));
   }
   lines.push('');
@@ -107,7 +139,17 @@ const mask = (value) =>
   value ? value.slice(0, 4) + '... (' + value.length + ' chars)' : '(empty)';
 
 // Ensures docker/.env.selfhost exists and holds both required secrets.
-// Returns { path, created, filled, rotated } so callers can say what happened.
+// Returns { path, created, filled, rotated, normalized } so callers can say
+// what happened.
+//
+// Files written before R-7.1 carry `SELFHOST_BIND=0.0.0.0` and
+// `NEXT_PUBLIC_API_URL=http://<host>:3001/api`. Both used to be the documented
+// way to reach the app over the LAN; behind nginx the first publishes the API
+// on every interface (bypassing the proxy and, soon, the login screen) and the
+// second breaks as soon as a domain is used. Such a file is repaired in place
+// instead of being honoured: bind back to loopback, URL back to "same origin".
+// Everything else — secrets, ports, provider keys — is left exactly as it is,
+// and a bind that is already loopback is not reported at all.
 export function ensureSelfhostEnv({ force = false } = {}) {
   const fileExists = existsSync(envPath);
   const existing = fileExists ? parseEnv(readFileSync(envPath, 'utf8')) : {};
@@ -115,6 +157,38 @@ export function ensureSelfhostEnv({ force = false } = {}) {
   const values = { ...DEFAULTS, ...existing };
   const filled = [];
   const rotated = [];
+  const normalized = [];
+
+  const tls = (existing.SELFHOST_TLS || DEFAULTS.SELFHOST_TLS).trim().toLowerCase();
+  if (TLS_MODES.indexOf(tls) === -1) {
+    throw new Error(
+      'SELFHOST_TLS=' +
+        existing.SELFHOST_TLS +
+        ' is not supported: this stack only runs behind your own nginx ("external"). ' +
+        "TLS is nginx's job here — remove the line or set SELFHOST_TLS=external.",
+    );
+  }
+  values.SELFHOST_TLS = tls;
+
+  const legacyBind = existing.SELFHOST_BIND && existing.SELFHOST_BIND !== DEFAULTS.SELFHOST_BIND;
+  if (legacyBind) {
+    values.SELFHOST_BIND = DEFAULTS.SELFHOST_BIND;
+    normalized.push('SELFHOST_BIND=' + DEFAULTS.SELFHOST_BIND);
+  }
+  if ((existing.NEXT_PUBLIC_API_URL || '').trim() !== '') {
+    const decided = decideApiUrl(existing.NEXT_PUBLIC_API_URL);
+    if (decided === '') {
+      // Old files name an inner port (localhost, the box's LAN IP, or
+      // :3001). All of those are what the *browser* was told to call, and
+      // behind nginx every one of them is wrong — it bypasses the proxy and
+      // would bypass the login screen. "Same origin" covers the domain and a
+      // local curl alike.
+      values.NEXT_PUBLIC_API_URL = '';
+      normalized.push('NEXT_PUBLIC_API_URL=(same origin)');
+    } else {
+      values.NEXT_PUBLIC_API_URL = decided;
+    }
+  }
 
   for (const [key, meta] of Object.entries(REQUIRED)) {
     const current = existing[key];
@@ -128,7 +202,7 @@ export function ensureSelfhostEnv({ force = false } = {}) {
   }
 
   const created = !fileExists;
-  if (created || filled.length > 0 || force) {
+  if (created || filled.length > 0 || force || normalized.length > 0) {
     writeFileSync(envPath, render(values), { mode: 0o600 });
     try {
       // writeFileSync only applies the mode when creating the file.
@@ -138,7 +212,7 @@ export function ensureSelfhostEnv({ force = false } = {}) {
     }
   }
 
-  return { path: envPath, created, filled, rotated };
+  return { path: envPath, created, filled, rotated, normalized };
 }
 
 function main() {
@@ -150,6 +224,8 @@ function main() {
     console.log('ok   filled empty ' + result.filled.join(', ') + ' in ' + envPath);
   } else if (result.rotated.length > 0) {
     console.log('ok   rotated ' + result.rotated.join(', ') + ' in ' + envPath);
+  } else if (result.normalized.length > 0) {
+    console.log('ok   repaired ' + result.normalized.join(', ') + ' in ' + envPath);
   } else {
     console.log('ok   ' + envPath + ' already has its secrets, left untouched');
   }
