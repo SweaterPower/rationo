@@ -521,10 +521,12 @@ file pins the UI and API to loopback on purpose, and the databases are no
 longer published at all precisely so that this shortcut cannot happen: Redis
 has no password and would accept any client that can reach it.
 
-**There is still no login screen in front of Rationo** (R-7.2 adds it). On a
-public VPS that means anyone who finds the domain reaches the API. Put it
-behind your nginx only on a machine you are happy to have touched, and keep the
-certificate in place — credentials and sessions are the next step.
+**The login screen is live (R-7.2).** A public deployment runs in production
+mode: create the account with `scripts/create-user.mjs` (see
+[Creating the login user](#creating-the-login-user)) and sign in at `/login`;
+the dev `X-User-Id` header is rejected. The full VPS runbook — DNS, nginx,
+certbot, no-downtime updates and token revocation — is
+[expose.md](expose.md).
 
 ## Troubleshooting
 
@@ -547,5 +549,7 @@ certificate in place — credentials and sessions are the next step.
 - [agent-connect.md](agent-connect.md) — an agent on **another machine**:
   token script, https address, CORS allow-list, proving the token works and
   does not leak.
+- [expose.md](expose.md) — exposing on a VPS with nginx: DNS, server block,
+  certbot, zero-downtime updates, token revocation and leak response.
 - `docs/decisions.md` — why a separate compose file, why secrets are generated
   once, why Redis is not backed up.
