@@ -3,6 +3,8 @@ import { serve } from '@hono/node-server';
 import { pinoLogger } from './middleware/logger.js';
 import { trustProxy } from './middleware/trust-proxy.js';
 import { corsAllowlist } from './middleware/cors.js';
+import { securityHeaders } from './middleware/security-headers.js';
+import { csrfProtection } from './middleware/csrf.js';
 import { authMiddleware, passwordModeEnabled } from './middleware/auth.js';
 import { provisionUserMiddleware } from './middleware/provision-user.js';
 import { rateLimit } from './middleware/rate-limit.js';
@@ -34,6 +36,13 @@ app.use('*', trustProxy());
 // opts into reflecting any origin. Unset means no cross-origin grant — the web
 // UI is same-origin behind nginx and needs none. Credentials stay allowed for
 // the allow-listed origins so the login cookie keeps working there.
+// Security headers first (R-7.5): they must cover everything the API answers —
+// JSON, errors, 404s and the CORS preflight, which the CORS middleware answers
+// with a 204 of its own. Because securityHeaders() patches `c.res` after
+// next(), it wraps the preflight too; mounted after CORS it would be skipped
+// for the middleware chain (a short-circuited middleware that returns its own
+// Response never reaches the next handler).
+app.use('*', securityHeaders());
 app.use('*', corsAllowlist());
 app.use('*', pinoLogger);
 
@@ -58,6 +67,11 @@ app.route('/api/auth', authRoutes);
 // Auth-protected routes. In password mode this accepts the session cookie and
 // rejects `X-User-Id`; outside it the dev header still works.
 app.use('/api/*', authMiddleware);
+// CSRF token check for session-cookie mutations (R-7.5). Runs right after auth
+// so it knows whether the caller is a cookie session (checked) or a bearer /
+// dev-header caller (exempt); the auth endpoints under /api/auth are exempt
+// inside the middleware because they have no session to protect.
+app.use('/api/*', csrfProtection);
 // Dev-only: make sure the X-User-Id user exists before it is referenced (FK safe).
 // In password mode users come from the login flow, so nothing is auto-created.
 app.use('/api/*', provisionUserMiddleware);

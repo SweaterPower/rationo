@@ -15,11 +15,15 @@ import {
 } from '../middleware/login-throttle.js';
 import {
   DEFAULT_SESSION_TTL_SECONDS,
+  clearedCsrfCookie,
   clearedSessionCookie,
   cookieSecureFor,
+  csrfCookie,
+  issueCsrfToken,
   issueSessionToken,
   sessionCookie,
   verifySessionToken,
+  CSRF_COOKIE,
   SESSION_COOKIE,
   readCookie,
 } from '../services/session.js';
@@ -81,6 +85,37 @@ function setSessionCookie(c: Context<{ Variables: { userId: string } }>, seriali
     }
   }
   setCookie(c, SESSION_COOKIE, value, options);
+}
+
+/**
+ * The CSRF companion cookie (R-7.5): readable by the page, echoed back in the
+ * `X-CSRF-Token` header on mutations. Same attribute parsing as the session
+ * cookie, minus HttpOnly — the web client has to read this one.
+ */
+function setCsrfCookie(c: Context<{ Variables: { userId: string } }>, serialized: string): void {
+  const parts = serialized.split(';').map((p) => p.trim());
+  const pair = parts[0] ?? '';
+  const attrs = parts.slice(1);
+  const eq = pair.indexOf('=');
+  const value = eq === -1 ? pair : pair.slice(eq + 1);
+  const options: CookieOptions = {
+    path: '/',
+    sameSite: 'Lax',
+    secure: false,
+  };
+  for (const attr of attrs) {
+    const eqIndex = attr.indexOf('=');
+    const rawKey = eqIndex === -1 ? attr : attr.slice(0, eqIndex);
+    const rawValue = eqIndex === -1 ? undefined : attr.slice(eqIndex + 1);
+    const key = rawKey.trim().toLowerCase();
+    if (key === 'max-age') options.maxAge = Number(rawValue);
+    else if (key === 'path') options.path = rawValue?.trim() || '/';
+    else if (key === 'secure') options.secure = true;
+    else if (key === 'samesite') {
+      options.sameSite = (rawValue?.trim() || 'Lax') as CookieOptions['sameSite'];
+    }
+  }
+  setCookie(c, CSRF_COOKIE, value, options);
 }
 
 /** Session secret. Missing `AUTH_SECRET` means sessions cannot be trusted -> 503. */
@@ -176,7 +211,11 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
 
   const expiresAt = Math.floor(Date.now() / 1000) + DEFAULT_SESSION_TTL_SECONDS;
   const token = issueSessionToken({ userId: user.id, expiresAt }, secret);
-  setSessionCookie(c, sessionCookie(token, expiresAt, isSecureRequest(c)));
+  const secure = isSecureRequest(c);
+  setSessionCookie(c, sessionCookie(token, expiresAt, secure));
+  // Rotate the CSRF token on every login so a token from an earlier session
+  // is not silently reused (same lifetime as the session cookie).
+  setCsrfCookie(c, csrfCookie(issueCsrfToken(), expiresAt, secure));
   // Login responses must never be cached by a proxy.
   c.header('Cache-Control', 'no-store');
   logger.info({ userId: user.id }, 'Password login succeeded');
@@ -188,7 +227,9 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
  * Always reports success so the UI can just navigate to /login.
  */
 router.post('/logout', (c) => {
-  setSessionCookie(c, clearedSessionCookie(isSecureRequest(c)));
+  const secure = isSecureRequest(c);
+  setSessionCookie(c, clearedSessionCookie(secure));
+  setCsrfCookie(c, clearedCsrfCookie(secure));
   c.header('Cache-Control', 'no-store');
   return c.json({ success: true });
 });
@@ -222,6 +263,14 @@ router.get('/session', async (c) => {
     // The session is valid but the user row was deleted: treat as logged out.
     setSessionCookie(c, clearedSessionCookie(isSecureRequest(c)));
     return c.json({ success: false, error: 'Session expired', expired: true }, 401);
+  }
+
+  // A valid session without its CSRF companion (cookie jar trimmed, a login
+  // from an older build) gets a fresh token here, so pages that load the
+  // session first can still mutate. The token is not rotated on every GET.
+  const hasCsrf = readCookie(c.req.header('Cookie'), CSRF_COOKIE);
+  if (!hasCsrf) {
+    setCsrfCookie(c, csrfCookie(issueCsrfToken(), claims.expiresAt, isSecureRequest(c)));
   }
 
   return c.json({

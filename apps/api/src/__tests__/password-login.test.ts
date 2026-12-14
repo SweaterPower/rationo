@@ -436,4 +436,81 @@ describe('password login (R-7.2)', () => {
     // With the history cleared the free attempts are available again.
     expect((await attempt('wrong')).status).toBe(401);
   });
+
+  it('sets the readable CSRF cookie at login and clears it at logout (R-7.5)', async () => {
+    await seedUser();
+    const app = await buildApp();
+
+    const login = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.com', password: PASSWORD }),
+    });
+    expect(login.status).toBe(200);
+    const cookies = login.headers.getSetCookie();
+    const csrf = cookies.find((c) => c.startsWith('rationo_csrf='));
+    expect(csrf).toBeDefined();
+    // Readable by the page (no HttpOnly), same Lax protection as the session.
+    expect(csrf).not.toMatch(/HttpOnly/i);
+    expect(csrf).toMatch(/SameSite=Lax/i);
+    expect(csrf).toMatch(/Path=\//);
+    const token = csrf!.split(';')[0]!.split('=')[1]!;
+    expect(token.length).toBeGreaterThanOrEqual(32);
+
+    const logout = await app.request('/api/auth/logout', {
+      method: 'POST',
+      headers: { Cookie: 'rationo_csrf=' + token, 'X-CSRF-Token': token },
+    });
+    expect(logout.status).toBe(200);
+    const cleared = logout.headers.getSetCookie().find((c) => c.startsWith('rationo_csrf='));
+    expect(cleared).toBeDefined();
+    expect(cleared).toMatch(/Max-Age=0/i);
+  });
+
+  it('a cookie-session mutation without the CSRF header is 403 when CSRF is enforced', async () => {
+    await seedUser();
+    const savedCsrf = process.env.CSRF_MODE;
+    process.env.CSRF_MODE = 'enforce';
+    try {
+      const { authMiddleware } = await import('../middleware/auth');
+      const { csrfProtection } = await import('../middleware/csrf');
+      const authRoutes = (await import('../routes/auth')).default;
+      const { errorHandler } = await import('../middleware/error');
+      const app = new Hono<{ Variables: { userId: string; actor: string; authVia: string } }>();
+      app.route('/api/auth', authRoutes);
+      app.use('/api/*', authMiddleware);
+      app.use('/api/*', csrfProtection);
+      app.onError(errorHandler);
+      app.post('/api/planner/plans', (c) => c.json({ success: true }, 201));
+
+      const login = await app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'owner@example.com', password: PASSWORD }),
+      });
+      const setCookies = login.headers.getSetCookie();
+      const session = setCookies.find((c) => c.startsWith('rationo_session='))!.split(';')[0]!;
+      const csrfPair = setCookies.find((c) => c.startsWith('rationo_csrf='))!.split(';')[0]!;
+      const csrfToken = csrfPair.split('=')[1]!;
+      const cookie = session + '; ' + csrfPair;
+
+      const blocked = await app.request('/api/planner/plans', {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      expect(blocked.status).toBe(403);
+      expect(((await blocked.json()) as any).error).toBe('CSRF token missing or invalid');
+
+      const allowed = await app.request('/api/planner/plans', {
+        method: 'POST',
+        headers: { Cookie: cookie, 'X-CSRF-Token': csrfToken, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      expect(allowed.status).toBe(201);
+    } finally {
+      if (savedCsrf === undefined) delete process.env.CSRF_MODE;
+      else process.env.CSRF_MODE = savedCsrf;
+    }
+  });
 });

@@ -132,7 +132,10 @@ router.post('/extract', zValidator('json', extractUrlSchema), async (c) => {
     return c.json({ success: true, data });
   } catch (err: any) {
     logger.error({ err }, 'Recipe URL extraction failed');
-    throw new HTTPException(502, { message: `Recipe extraction failed: ${err.message}` });
+    // The upstream message can quote an internal URL or a raw fetch error —
+    // only development sees it (R-7.5).
+    const detail = process.env.NODE_ENV === 'production' ? 'Upstream error' : err.message;
+    throw new HTTPException(502, { message: `Recipe extraction failed: ${detail}` });
   }
 });
 

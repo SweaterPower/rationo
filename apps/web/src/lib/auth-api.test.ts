@@ -7,7 +7,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
  * a regression would silently log everyone out or leak identity.
  */
 
-vi.mock('@/lib/http', () => ({ API_URL: 'http://api.test/api' }));
+vi.mock('@/lib/http', () => ({
+  API_URL: 'http://api.test/api',
+  // R-7.5: logout reads the CSRF cookie via readCsrfToken; no cookie in this
+  // test (Node environment), so it returns null and no header is added.
+  CSRF_HEADER: 'X-CSRF-Token',
+  readCsrfToken: () => null,
+}));
 
 const fetchMock = vi.fn();
 

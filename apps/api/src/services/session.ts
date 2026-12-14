@@ -14,10 +14,46 @@
  * reverse proxy, or forced with `SESSION_COOKIE_SECURE=1`; opt out on plain
  * `http://localhost` with `SESSION_COOKIE_SECURE=0`).
  */
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 /** Cookie name. Prefixed so it cannot collide with anything else on the host. */
 export const SESSION_COOKIE = 'rationo_session';
+
+/**
+ * CSRF cookie (R-7.5). Readable by the page on purpose: the web client echoes
+ * it in the `X-CSRF-Token` header on mutating requests. It is NOT a secret on
+ * its own — it only proves the request came from a page on this origin, which
+ * is what a foreign site cannot do. It carries no user data and is not signed.
+ */
+export const CSRF_COOKIE = 'rationo_csrf';
+
+/** 32 random bytes, URL-safe — enough entropy that guessing is not a threat. */
+export function issueCsrfToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+/** Serialises the CSRF cookie: readable (`HttpOnly` absent), Lax, Secure with TLS. */
+export function csrfCookie(token: string, expiresAt: number, secure: boolean): string {
+  const maxAge = Math.max(0, expiresAt - Math.floor(Date.now() / 1000));
+  return [
+    CSRF_COOKIE + '=' + token,
+    'Max-Age=' + maxAge,
+    'Path=/',
+    'SameSite=Lax',
+    ...(secure ? ['Secure'] : []),
+  ].join('; ');
+}
+
+/** Serialises the cookie that clears the CSRF token (logout). */
+export function clearedCsrfCookie(secure: boolean): string {
+  return [
+    CSRF_COOKIE + '=',
+    'Max-Age=0',
+    'Path=/',
+    'SameSite=Lax',
+    ...(secure ? ['Secure'] : []),
+  ].join('; ');
+}
 
 /** Default session lifetime: 2 weeks. */
 export const DEFAULT_SESSION_TTL_SECONDS = 14 * 24 * 60 * 60;

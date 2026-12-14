@@ -380,6 +380,101 @@ check('secrets come from the env file and are never baked in', () => {
   assert(new URL(url).password.length > 0, 'the env parts do not produce a database password');
 });
 
+// R-7.5 — public-mode hygiene. Compose alone cannot show response headers, so
+// this check reads the two places the headers are configured and the mount
+// points that make them real: the API's security-headers middleware mounted in
+// index.ts, and the web app's next.config.js. A silently dropped header
+// (renamed middleware, cleared next.config) fails here instead of in a
+// scanner report weeks later.
+check('public mode ships security headers and no dev headers', () => {
+  const apiIndex = readFileSync(join(repoRoot, 'apps', 'api', 'src', 'index.ts'), 'utf8');
+  assert(
+    /app\.use\('\*',\s*securityHeaders\(\)\)/.test(apiIndex),
+    'apps/api/src/index.ts no longer mounts securityHeaders() on every route',
+  );
+  const secHeaders = readFileSync(
+    join(repoRoot, 'apps', 'api', 'src', 'middleware', 'security-headers.ts'),
+    'utf8',
+  );
+  for (const header of [
+    'X-Content-Type-Options',
+    'Referrer-Policy',
+    'Content-Security-Policy',
+    'X-Frame-Options',
+  ]) {
+    assert(secHeaders.indexOf(header) !== -1, 'security-headers.ts lost ' + header);
+  }
+  assert(
+    secHeaders.indexOf("'none'") !== -1 && secHeaders.indexOf('frame-ancestors') !== -1,
+    'the API CSP lost its default-src/frame-ancestors baseline',
+  );
+  const nextConfig = readFileSync(join(repoRoot, 'apps', 'web', 'next.config.js'), 'utf8');
+  for (const header of [
+    'X-Content-Type-Options',
+    'Referrer-Policy',
+    'Content-Security-Policy',
+    'X-Frame-Options',
+  ]) {
+    assert(nextConfig.indexOf(header) !== -1, 'apps/web/next.config.js lost ' + header);
+  }
+  assert(
+    /poweredByHeader:\s*false/.test(nextConfig),
+    'next.config.js advertises X-Powered-By again',
+  );
+  assert(
+    /async headers\(\)/.test(nextConfig) && /source:\s*'\/:path\*'/.test(nextConfig),
+    'next.config.js no longer applies headers to every path',
+  );
+  // Dev-only identity must stay gated: X-User-Id is rejected in production / password mode.
+  const auth = readFileSync(join(repoRoot, 'apps', 'api', 'src', 'middleware', 'auth.ts'), 'utf8');
+  assert(
+    /if \(isProduction \|\| passwordModeEnabled\(\)\)/.test(auth),
+    'auth.ts no longer rejects X-User-Id in production/password mode',
+  );
+  // Production error hygiene: 5xx never echoes an internal message; the recipe
+  // extraction route does not quote the upstream error in production.
+  const errorTs = readFileSync(
+    join(repoRoot, 'apps', 'api', 'src', 'middleware', 'error.ts'),
+    'utf8',
+  );
+  assert(/Internal server error/.test(errorTs), 'error.ts lost the generic production message');
+  assert(
+    /res\.status >= 500 && isProduction/.test(errorTs),
+    'error.ts echoes 5xx HTTPException messages in production again',
+  );
+  const recipes = readFileSync(
+    join(repoRoot, 'apps', 'api', 'src', 'routes', 'recipes.ts'),
+    'utf8',
+  );
+  assert(
+    /NODE_ENV === 'production'/.test(recipes) && /Upstream error/.test(recipes),
+    'recipes.ts extraction error quotes the upstream message in production',
+  );
+  // CSRF: mounted after auth (it reads authVia); the session cookie stays Lax + HttpOnly.
+  assert(
+    /app\.use\('\/api\/\*',\s*csrfProtection\)/.test(apiIndex),
+    'apps/api/src/index.ts no longer mounts csrfProtection on /api/*',
+  );
+  assert(
+    apiIndex.indexOf("app.use('/api/*', authMiddleware)") <
+      apiIndex.indexOf("app.use('/api/*', csrfProtection)"),
+    'csrfProtection is mounted before authMiddleware — authVia would be empty',
+  );
+  const sessionTs = readFileSync(
+    join(repoRoot, 'apps', 'api', 'src', 'services', 'session.ts'),
+    'utf8',
+  );
+  assert(/SameSite=Lax/.test(sessionTs), 'session cookie lost SameSite=Lax');
+  assert(/HttpOnly/.test(sessionTs), 'session cookie lost HttpOnly');
+});
+
+check('public stack pins production mode on both app services', () => {
+  const apiEnvText = (services.api && services.api.environment) || {};
+  const webEnvText = (services.web && services.web.environment) || {};
+  assert(apiEnvText.NODE_ENV === 'production', 'api must run NODE_ENV=production');
+  assert(webEnvText.NODE_ENV === 'production', 'web must run NODE_ENV=production');
+});
+
 check('the env generator creates the secrets once and never rewrites them', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rationo-envgen-'));
   try {

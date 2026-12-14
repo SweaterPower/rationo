@@ -36,60 +36,63 @@ export function passwordModeEnabled(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
-export const authMiddleware = createMiddleware<{ Variables: { userId: string; actor: string } }>(
-  async (c, next) => {
-    const isProduction = process.env.NODE_ENV === 'production';
-    const secret = process.env.AUTH_SECRET;
+export const authMiddleware = createMiddleware<{
+  Variables: { userId: string; actor: string; authVia: 'bearer' | 'session' | 'dev' };
+}>(async (c, next) => {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const secret = process.env.AUTH_SECRET;
 
-    if (isProduction && !secret) {
-      throw new Error(
-        'FATAL: AUTH_SECRET environment variable is required in production. ' +
-          'Server cannot start with dev-mode auth in production.',
-      );
+  if (isProduction && !secret) {
+    throw new Error(
+      'FATAL: AUTH_SECRET environment variable is required in production. ' +
+        'Server cannot start with dev-mode auth in production.',
+    );
+  }
+
+  // 1. Agent bearer — works in every mode.
+  const authHeader = c.req.header('Authorization');
+  if (authHeader) {
+    if (!secret || !authHeader.startsWith('Bearer ')) {
+      throw new HTTPException(401, { message: 'Missing or invalid Authorization header' });
     }
+    const claims = verifyAgentToken(authHeader.slice(7), secret);
+    if (!claims) {
+      throw new HTTPException(401, { message: 'Invalid or expired token' });
+    }
+    c.set('userId', claims.userId);
+    c.set('actor', claims.agentId);
+    c.set('authVia', 'bearer');
+    await next();
+    return;
+  }
 
-    // 1. Agent bearer — works in every mode.
-    const authHeader = c.req.header('Authorization');
-    if (authHeader) {
-      if (!secret || !authHeader.startsWith('Bearer ')) {
-        throw new HTTPException(401, { message: 'Missing or invalid Authorization header' });
+  // 2. Browser session cookie — only when a secret exists to verify it.
+  if (secret) {
+    const token = readCookie(c.req.header('Cookie'), SESSION_COOKIE);
+    if (token) {
+      const session = verifySessionToken(token, secret);
+      if (!session) {
+        throw new HTTPException(401, { message: 'Session expired' });
       }
-      const claims = verifyAgentToken(authHeader.slice(7), secret);
-      if (!claims) {
-        throw new HTTPException(401, { message: 'Invalid or expired token' });
-      }
-      c.set('userId', claims.userId);
-      c.set('actor', claims.agentId);
+      c.set('userId', session.userId);
+      c.set('actor', 'user');
+      c.set('authVia', 'session');
       await next();
       return;
     }
+  }
 
-    // 2. Browser session cookie — only when a secret exists to verify it.
-    if (secret) {
-      const token = readCookie(c.req.header('Cookie'), SESSION_COOKIE);
-      if (token) {
-        const session = verifySessionToken(token, secret);
-        if (!session) {
-          throw new HTTPException(401, { message: 'Session expired' });
-        }
-        c.set('userId', session.userId);
-        c.set('actor', 'user');
-        await next();
-        return;
-      }
-    }
+  // 3. Dev-mode shortcut — never available in production nor in password mode.
+  if (isProduction || passwordModeEnabled()) {
+    throw new HTTPException(401, { message: 'Missing or invalid Authorization header' });
+  }
 
-    // 3. Dev-mode shortcut — never available in production nor in password mode.
-    if (isProduction || passwordModeEnabled()) {
-      throw new HTTPException(401, { message: 'Missing or invalid Authorization header' });
-    }
-
-    const userId = c.req.header('X-User-Id');
-    if (!userId) {
-      throw new HTTPException(401, { message: 'Missing X-User-Id header (dev mode)' });
-    }
-    c.set('userId', userId);
-    c.set('actor', 'user');
-    await next();
-  },
-);
+  const userId = c.req.header('X-User-Id');
+  if (!userId) {
+    throw new HTTPException(401, { message: 'Missing X-User-Id header (dev mode)' });
+  }
+  c.set('userId', userId);
+  c.set('actor', 'user');
+  c.set('authVia', 'dev');
+  await next();
+});

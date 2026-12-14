@@ -23,6 +23,46 @@ export const API_URL =
 /** Dev-mode user id used until a real auth provider is wired up. */
 export const DEFAULT_DEV_USER_ID = '00000000-0000-4000-a000-000000000001';
 
+/**
+ * CSRF companion cookie + header names (R-7.5). The API sets `rationo_csrf`
+ * readable (not HttpOnly) at login; the page echoes it back in this header on
+ * every mutating request. A foreign page cannot read the cookie, so it cannot
+ * forge the header. Kept as plain strings so the module stays importable from
+ * Node tests without a DOM.
+ */
+export const CSRF_COOKIE = 'rationo_csrf';
+export const CSRF_HEADER = 'X-CSRF-Token';
+
+/** Reads one cookie value from `document.cookie`. Browser-only. */
+export function readCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  for (const part of document.cookie.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() === CSRF_COOKIE) {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    }
+  }
+  return null;
+}
+
+/** Methods that mutate state and therefore need the CSRF header. */
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/**
+ * Headers common to every browser call: JSON content type, the explicit dev
+ * `X-User-Id` when passed, and the CSRF token for mutating methods.
+ */
+export function buildHeaders(method: string, userId: string): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (userId) headers['X-User-Id'] = userId;
+  if (UNSAFE_METHODS.has(method.toUpperCase())) {
+    const token = readCsrfToken();
+    if (token) headers[CSRF_HEADER] = token;
+  }
+  return headers;
+}
+
 export interface ApiResult<T> {
   success: boolean;
   data?: T;
@@ -55,10 +95,7 @@ export async function requestJson<T>({
     res = await fetch(`${API_URL}${path}`, {
       method,
       credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(userId ? { 'X-User-Id': userId } : {}),
-      },
+      headers: buildHeaders(method, userId),
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });

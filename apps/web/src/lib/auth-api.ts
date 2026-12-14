@@ -6,7 +6,7 @@
  * three auth endpoints. Request plumbing follows `lib/http.ts` (same API base,
  * same `{ success, data?, error? }` envelope).
  */
-import { API_URL } from './http';
+import { API_URL, CSRF_HEADER, readCsrfToken } from './http';
 
 export interface SessionUser {
   id: string;
@@ -80,9 +80,13 @@ export async function login(email: string, password: string): Promise<LoginResul
 /** Clears the session cookie. Never throws — the caller navigates to /login anyway. */
 export async function logout(): Promise<void> {
   try {
+    const token = readCsrfToken();
     await fetch(API_URL + '/auth/logout', {
       method: 'POST',
       credentials: 'include',
+      // Logout clears the cookie; echo the CSRF token when it exists so the
+      // API's CSRF check (if on) does not block the clear.
+      headers: token ? { [CSRF_HEADER]: token } : {},
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
