@@ -26,18 +26,21 @@ npm run build -w @rationo/mcp
 The server can only work with credentials that are configured on the server side — you never paste
 a token into a chat. There are two options:
 
-**Bearer token (recommended, works in production too).** Sign an HS256 token with the same
-`AUTH_SECRET` the API uses; it carries the acting user id and lives 30 days:
+**Bearer token (recommended, works in production too).** The token is an HS256 JWT signed with the
+same `AUTH_SECRET` the API uses; it carries the acting user id and lives 30 days. Mint it **on the
+server that runs Rationo** with the plain script (no `tsx`, reads `AUTH_SECRET` from `.env` or
+`docker/.env.selfhost`; `--ttl <days>` for a shorter one, `--out <file>` for a 0600 file):
 
 ```bash
 cd /path/to/rationo
-set -a; . ./.env; set +a        # loads AUTH_SECRET
-npx tsx -e "import {issueAgentToken} from './apps/api/src/middleware/agent-token.ts'; \
-console.log(issueAgentToken({userId: '<your-user-id>', secret: process.env.AUTH_SECRET!}))"
+node scripts/agent-token.mjs --user <your-user-id>
 ```
 
-Copy the printed string into the client config as `RATIONO_AGENT_TOKEN` (section 2, 3 or 4 below).
-Revoking it means rotating `AUTH_SECRET` — that invalidates every agent token at once.
+The same command **rotates** a token: issue a new one, replace the old one where the agent reads it.
+Copy it into the client config as `RATIONO_AGENT_TOKEN` (section 2, 3 or 4 below). Revoking
+*everything* means rotating `AUTH_SECRET` — that invalidates every agent token at once. For an agent
+on **another machine** (https address, TLS, CORS, leak check) follow
+[`docs/agent-connect.md`](../docs/agent-connect.md).
 
 **Dev shortcut (never in production).** `RATIONO_USER_ID=<uuid>` instead of the token. The API
 trusts this header only when `NODE_ENV` is not `production` and replaces it with a 401 otherwise.
@@ -51,7 +54,7 @@ Environment the server understands:
 |---|---|---|
 | `RATIONO_AGENT_TOKEN` | one of these two | bearer for every REST call |
 | `RATIONO_USER_ID` | one of these two | dev-only identity, ignored in production |
-| `RATIONO_API_URL` | no | API base URL, default `http://localhost:3001` |
+| `RATIONO_API_URL` | no | API base URL, default `http://localhost:3001`. For an agent on another machine use `https://<domain>/api` — a bearer is refused over plain http to a remote host |
 | `RATIONO_TIMEOUT_MS` | no | per-request timeout, default `10000` |
 
 If neither credential is set the server still starts and answers the handshake, but every tool call

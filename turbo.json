@@ -18,7 +18,9 @@
     "EDAMAM_APP_KEY",
     "NEXT_PUBLIC_API_URL",
     "RATIONO_LIVE_API_URL",
-    "RATIONO_LIVE_USER_ID"
+    "RATIONO_LIVE_USER_ID",
+    "RATIONO_LIVE_AGENT_TOKEN",
+    "RATIONO_LIVE_AUTH_SECRET"
   ],
   "tasks": {
     "build": {

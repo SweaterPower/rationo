@@ -289,7 +289,7 @@ production — a public deployment never accepts the development
 |---------|--------|
 | `SESSION_COOKIE_SECURE=0` | Lets the login cookie travel over plain http. Leave unset when you serve the app over https; the API sets `Secure` from nginx's `X-Forwarded-Proto` on its own. |
 | `TRUST_PROXY` | `loopback` (pinned in the compose file) | `X-Forwarded-*` counts only when the request came from 127.0.0.1/::1, i.e. the nginx on this box; from anywhere else the headers are ignored. `off` is for a LAN box with no proxy in front. |
-| `CORS_ORIGINS=https://…` | When the web app and the API are on different origins, list the allowed origins (comma-separated). Unset reflects any origin. |
+| `CORS_ORIGINS=https://…` | Browser origins allowed to call the API cross-origin (comma-separated, exact scheme+host+port). Unset means no cross-origin grant — the UI is same-origin behind nginx and needs none; `*` restores the old reflect-any for a dev box. An external **agent** does not need this: it is an MCP process, not a browser (see [agent-connect.md](agent-connect.md)). |
 
 ## Changing AUTH_SECRET
 
@@ -319,9 +319,11 @@ Rotating it is deliberate and immediate:
    healthy.
 3. **Start again:** `node scripts/selfhost-up.mjs` (or `$COMPOSE up -d`).
 4. **Re-issue agent tokens** with the new secret and put them where the agents
-   read them (`RATIONO_AGENT_TOKEN`). Every token signed with the old secret now
-   gets a 401 — by design. Browser sessions are signed with the same secret, so
-   log in again once with the password from
+   read them (`RATIONO_AGENT_TOKEN`):
+   `node scripts/agent-token.mjs --user <user-id>` (see
+   [agent-connect.md](agent-connect.md)). Every token signed with the old secret
+   now gets a 401 — by design. Browser sessions are signed with the same secret,
+   so log in again once with the password from
    [Creating the login user](#creating-the-login-user).
 
 Notes:
@@ -542,5 +544,8 @@ certificate in place — credentials and sessions are the next step.
 - [../README.md](../README.md) — the short version of this page.
 - [../agent-skills/INSTALL.md](../agent-skills/INSTALL.md) — connecting an agent
   (MCP server, bearer token).
+- [agent-connect.md](agent-connect.md) — an agent on **another machine**:
+  token script, https address, CORS allow-list, proving the token works and
+  does not leak.
 - `docs/decisions.md` — why a separate compose file, why secrets are generated
   once, why Redis is not backed up.

@@ -12,7 +12,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    include: ['src/__tests__/catalog-live.test.ts'],
+    include: ['src/__tests__/catalog-live.test.ts', 'src/__tests__/external-agent-live.test.ts'],
     globalSetup: ['./src/__tests__/live-env.global-setup.ts'],
   },
 });

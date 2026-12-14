@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadConfig } from '../config.js';
+import { isSecureForBearer, loadConfig } from '../config.js';
 
 const base = { RATIONO_USER_ID: '00000000-0000-4000-a000-000000000001' } as NodeJS.ProcessEnv;
 
@@ -32,5 +32,44 @@ describe('loadConfig', () => {
 
     expect(config.agentToken).toBe('abc');
     expect(config.userId).toBeUndefined();
+  });
+
+  // R-7.4: an agent on another machine sends its bearer over https. Plain http
+  // is only allowed to the local API of the same machine.
+  it('accepts a bearer over https to a remote domain', () => {
+    const config = loadConfig({
+      RATIONO_AGENT_TOKEN: 'abc',
+      RATIONO_API_URL: 'https://rationo.example/api',
+    } as NodeJS.ProcessEnv);
+
+    expect(config.apiUrl).toBe('https://rationo.example/api');
+    expect(config.agentToken).toBe('abc');
+  });
+
+  it('accepts a bearer over plain http only to loopback', () => {
+    for (const url of ['http://localhost:3001', 'http://127.0.0.1:3001', 'http://[::1]:3001']) {
+      expect(isSecureForBearer(url)).toBe(true);
+      expect(() => loadConfig({ RATIONO_AGENT_TOKEN: 'abc', RATIONO_API_URL: url })).not.toThrow();
+    }
+  });
+
+  it('refuses to send a bearer over plain http to a remote host', () => {
+    expect(isSecureForBearer('http://rationo.example/api')).toBe(false);
+    expect(isSecureForBearer('http://192.168.1.10:3001')).toBe(false);
+    expect(isSecureForBearer('not a url')).toBe(false);
+    expect(() =>
+      loadConfig({
+        RATIONO_AGENT_TOKEN: 'abc',
+        RATIONO_API_URL: 'http://rationo.example/api',
+      } as NodeJS.ProcessEnv),
+    ).toThrow(/https:\/\/<domain>\/api/);
+  });
+
+  it('does not apply the https rule to the dev header (no bearer on the wire)', () => {
+    const config = loadConfig({
+      ...base,
+      RATIONO_API_URL: 'http://192.168.1.10:3001',
+    } as NodeJS.ProcessEnv);
+    expect(config.userId).toBe(base.RATIONO_USER_ID);
   });
 });

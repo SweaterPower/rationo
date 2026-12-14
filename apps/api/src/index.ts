@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
 import { serve } from '@hono/node-server';
 import { pinoLogger } from './middleware/logger.js';
 import { trustProxy } from './middleware/trust-proxy.js';
+import { corsAllowlist } from './middleware/cors.js';
 import { authMiddleware, passwordModeEnabled } from './middleware/auth.js';
 import { provisionUserMiddleware } from './middleware/provision-user.js';
 import { rateLimit } from './middleware/rate-limit.js';
@@ -29,28 +29,12 @@ app.use('*', trustProxy());
 
 // Global middleware.
 //
-// Credentials must be allowed explicitly: the browser only stores a `Set-Cookie`
-// from a cross-origin response when the request was made with
-// `credentials: 'include'` AND the response names the origin (a wildcard `*` is
-// rejected by the browser, cookie or not). R-7.2's login page therefore needs
-// this, otherwise the session cookie is silently dropped and every request
-// after login looks anonymous. The allow-list comes from `CORS_ORIGINS`
-// (comma-separated); when it is unset every origin is reflected, which keeps
-// local development and the same-origin production proxy working unchanged.
-const corsOrigins = (process.env.CORS_ORIGINS ?? '')
-  .split(',')
-  .map((o) => o.trim())
-  .filter(Boolean);
-app.use(
-  '*',
-  cors({
-    origin: (origin) => {
-      if (corsOrigins.length === 0) return origin ?? '*';
-      return corsOrigins.includes(origin) ? origin : null;
-    },
-    credentials: true,
-  }),
-);
+// CORS is an explicit allow-list (R-7.4): only origins named in `CORS_ORIGINS`
+// (comma-separated, exact scheme+host+port) get cross-origin headers, and `*`
+// opts into reflecting any origin. Unset means no cross-origin grant — the web
+// UI is same-origin behind nginx and needs none. Credentials stay allowed for
+// the allow-listed origins so the login cookie keeps working there.
+app.use('*', corsAllowlist());
 app.use('*', pinoLogger);
 
 // Body size limit: 100KB max for request bodies
