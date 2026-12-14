@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { serve } from '@hono/node-server';
 import { pinoLogger } from './middleware/logger.js';
-import { authMiddleware } from './middleware/auth.js';
+import { authMiddleware, passwordModeEnabled } from './middleware/auth.js';
 import { provisionUserMiddleware } from './middleware/provision-user.js';
 import { rateLimit } from './middleware/rate-limit.js';
 import { idempotency } from './middleware/idempotency.js';
@@ -11,6 +11,7 @@ import { errorHandler } from './middleware/error.js';
 import { connectRedis } from './utils/cache.js';
 import { startValidationWorker } from './services/validation-queue.js';
 import { runMigration } from '@rationo/database';
+import authRoutes from './routes/auth.js';
 import profileRoutes from './routes/profile.js';
 import recipeRoutes from './routes/recipes.js';
 import validationRoutes from './routes/validation.js';
@@ -19,8 +20,30 @@ import plannerRoutes from './routes/planner.js';
 
 const app = new Hono();
 
-// Global middleware
-app.use('*', cors());
+// Global middleware.
+//
+// Credentials must be allowed explicitly: the browser only stores a `Set-Cookie`
+// from a cross-origin response when the request was made with
+// `credentials: 'include'` AND the response names the origin (a wildcard `*` is
+// rejected by the browser, cookie or not). R-7.2's login page therefore needs
+// this, otherwise the session cookie is silently dropped and every request
+// after login looks anonymous. The allow-list comes from `CORS_ORIGINS`
+// (comma-separated); when it is unset every origin is reflected, which keeps
+// local development and the same-origin production proxy working unchanged.
+const corsOrigins = (process.env.CORS_ORIGINS ?? '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+app.use(
+  '*',
+  cors({
+    origin: (origin) => {
+      if (corsOrigins.length === 0) return origin ?? '*';
+      return corsOrigins.includes(origin) ? origin : null;
+    },
+    credentials: true,
+  }),
+);
 app.use('*', pinoLogger);
 
 // Body size limit: 100KB max for request bodies
@@ -35,9 +58,17 @@ app.use('*', async (c, next) => {
 // Health check (no auth)
 app.get('/api/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }));
 
-// Auth-protected routes
+// Password login/logout/session — mounted before the auth middleware, because a
+// login request has no session yet and the handlers do their own checks (R-7.2).
+// Rate-limited per IP so a login storm cannot occupy the event loop with scrypt.
+app.use('/api/auth/*', rateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'auth' }));
+app.route('/api/auth', authRoutes);
+
+// Auth-protected routes. In password mode this accepts the session cookie and
+// rejects `X-User-Id`; outside it the dev header still works.
 app.use('/api/*', authMiddleware);
-// Dev-only: make sure the X-User-Id user exists before it is referenced (FK safe)
+// Dev-only: make sure the X-User-Id user exists before it is referenced (FK safe).
+// In password mode users come from the login flow, so nothing is auto-created.
 app.use('/api/*', provisionUserMiddleware);
 
 // Rate limiting for expensive routes (per authenticated user).
@@ -85,7 +116,9 @@ async function startup() {
     console.log('📦 Redis not available — cache disabled');
   }
 
-  console.log(`🚀 Rationo API starting on port ${port}`);
+  console.log(
+    `🚀 Rationo API starting on port ${port} (auth: ${passwordModeEnabled() ? 'password' : 'dev header'})`,
+  );
   serve({ fetch: app.fetch, port });
 }
 

@@ -64,6 +64,13 @@
       "when": 1796231941311,
       "tag": "0008_steep_red_wolf",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797206472206,
+      "tag": "0009_password_hash",
+      "breakpoints": true
     }
   ]
 }

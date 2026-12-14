@@ -1,0 +1,171 @@
+import { Hono } from 'hono';
+import type { Context } from 'hono';
+import type { CookieOptions } from 'hono/utils/cookie';
+import { setCookie } from 'hono/cookie';
+import { zValidator } from '@hono/zod-validator';
+import { z } from 'zod';
+import { AuthService } from '../services/auth.js';
+import { logger } from '../middleware/logger.js';
+import {
+  DEFAULT_SESSION_TTL_SECONDS,
+  clearedSessionCookie,
+  cookieSecureFor,
+  issueSessionToken,
+  sessionCookie,
+  verifySessionToken,
+  SESSION_COOKIE,
+  readCookie,
+} from '../services/session.js';
+
+/**,
+ * `/api/auth/*` — password login/logout for the browser UI.
+ *
+ * Mounted BEFORE the auth middleware in `index.ts`: login must be reachable
+ * without a session, and the logout/session handlers do their own check.
+ *
+ * Failures are deliberately indistinguishable: a wrong password, an unknown
+ * email and an account without a password all return the same 401 body, so the
+ * endpoint leaks nothing about which emails exist. Credentials are never logged.
+ */
+const router = new Hono<{ Variables: { userId: string } }>();
+
+const authService = new AuthService();
+
+const loginSchema = z.object({
+  email: z.string().trim().min(1).max(255),
+  password: z.string().min(1).max(1024),
+});
+
+const LOGIN_FAILED = 'Invalid email or password';
+
+/**
+ * Writes the session cookie the way Hono expects.
+ *
+ * Using `c.header('Set-Cookie', ...)` *before* the handler returns loses the
+ * value when the handler then sets other response headers — Hono works on a
+ * copy of the headers and only the `c.cookie()` API is carried back. That
+ * silently dropped the cookie in a real browser while curl still saw it, so the
+ * cookie goes through `c.cookie()` and the serialised string is split into the
+ * cookie and its attributes once, here.
+ */
+function setSessionCookie(c: Context<{ Variables: { userId: string } }>, serialized: string): void {
+  const parts = serialized.split(';').map((p) => p.trim());
+  const pair = parts[0] ?? '';
+  const attrs = parts.slice(1);
+  const eq = pair.indexOf('=');
+  const value = eq === -1 ? pair : pair.slice(eq + 1);
+  const options: CookieOptions = {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'Lax',
+    secure: false,
+  };
+  for (const attr of attrs) {
+    const eqIndex = attr.indexOf('=');
+    const rawKey = eqIndex === -1 ? attr : attr.slice(0, eqIndex);
+    const rawValue = eqIndex === -1 ? undefined : attr.slice(eqIndex + 1);
+    const key = rawKey.trim().toLowerCase();
+    if (key === 'max-age') options.maxAge = Number(rawValue);
+    else if (key === 'path') options.path = rawValue?.trim() || '/';
+    else if (key === 'httponly') options.httpOnly = true;
+    else if (key === 'secure') options.secure = true;
+    else if (key === 'samesite') {
+      options.sameSite = (rawValue?.trim() || 'Lax') as CookieOptions['sameSite'];
+    }
+  }
+  setCookie(c, SESSION_COOKIE, value, options);
+}
+
+/** Session secret. Missing `AUTH_SECRET` means sessions cannot be trusted -> 503. */
+function sessionSecret(): string | null {
+  const secret = process.env.AUTH_SECRET;
+  return secret && secret.length > 0 ? secret : null;
+}
+
+/**
+ * The session cookie's `Secure` flag for this request. Note `c.req.header`, not
+ * `c.header` — the latter is the *response* header accessor and always empty
+ * here. TLS is decided from the forwarded protocol header first (behind nginx
+ * the request reaches the API as plain http), then from the `Origin` the browser
+ * sent, then from a configured public https URL.
+ */
+function isSecureRequest(c: { req: { header(name: string): string | undefined } }): boolean {
+  return cookieSecureFor({ header: (name) => c.req.header(name) });
+}
+
+/**
+ * `POST /api/auth/login` — body `{ email, password }`.
+ * On success sets the HttpOnly session cookie and returns the public user shape
+ * (never the hash). On failure: 401 with a generic message.
+ */
+router.post('/login', zValidator('json', loginSchema), async (c) => {
+  const secret = sessionSecret();
+  if (!secret) {
+    logger.error('AUTH_SECRET missing — refusing password login');
+    return c.json({ success: false, error: 'Authentication is not configured' }, 503);
+  }
+
+  const { email, password } = c.req.valid('json');
+  const user = await authService.verifyLogin(email, password);
+  if (!user) {
+    logger.warn({ ip: c.req.header('X-Forwarded-For') ?? null }, 'Password login failed');
+    return c.json({ success: false, error: LOGIN_FAILED }, 401);
+  }
+
+  const expiresAt = Math.floor(Date.now() / 1000) + DEFAULT_SESSION_TTL_SECONDS;
+  const token = issueSessionToken({ userId: user.id, expiresAt }, secret);
+  setSessionCookie(c, sessionCookie(token, expiresAt, isSecureRequest(c)));
+  // Login responses must never be cached by a proxy.
+  c.header('Cache-Control', 'no-store');
+  logger.info({ userId: user.id }, 'Password login succeeded');
+  return c.json({ success: true, data: { user } });
+});
+
+/**
+ * `POST /api/auth/logout` — clears the cookie. Idempotent: no session, no 401.
+ * Always reports success so the UI can just navigate to /login.
+ */
+router.post('/logout', (c) => {
+  setSessionCookie(c, clearedSessionCookie(isSecureRequest(c)));
+  c.header('Cache-Control', 'no-store');
+  return c.json({ success: true });
+});
+
+/**
+ * `GET /api/auth/session` — who am I? The web UI calls this on load to decide
+ * between the app shell and `/login`. 401 when the cookie is missing, forged or
+ * expired (the body carries `expired: true` for a dead token so the UI can say
+ * so instead of silently bouncing). Also clears the stale cookie.
+ */
+router.get('/session', async (c) => {
+  const secret = sessionSecret();
+  c.header('Cache-Control', 'no-store');
+  if (!secret) {
+    return c.json({ success: false, error: 'Authentication is not configured' }, 503);
+  }
+
+  const token = readCookie(c.req.header('Cookie'), SESSION_COOKIE);
+  if (!token) {
+    return c.json({ success: false, error: 'Not authenticated' }, 401);
+  }
+
+  const claims = verifySessionToken(token, secret);
+  if (!claims) {
+    setSessionCookie(c, clearedSessionCookie(isSecureRequest(c)));
+    return c.json({ success: false, error: 'Session expired', expired: true }, 401);
+  }
+
+  const user = await authService.findById(claims.userId);
+  if (!user) {
+    // The session is valid but the user row was deleted: treat as logged out.
+    setSessionCookie(c, clearedSessionCookie(isSecureRequest(c)));
+    return c.json({ success: false, error: 'Session expired', expired: true }, 401);
+  }
+
+  return c.json({
+    success: true,
+    data: { user, expiresAt: claims.expiresAt },
+  });
+});
+
+export default router;

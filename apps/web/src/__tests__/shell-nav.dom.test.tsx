@@ -48,8 +48,22 @@ vi.mock('@/lib/profile-api', () => ({
   profileApi: { getProfile: vi.fn(), updateProfile: vi.fn() },
 }));
 
+// R-7.2: the shell mounts AuthGuard, which holds page content back until it
+// knows whether there is a session. These tests are about landmarks, not about
+// logging in, so the guard sees an authenticated user immediately; the guard's
+// own states are covered by `login.dom.test.tsx`.
+vi.mock('@/lib/auth-api', () => ({
+  fetchSession: vi.fn().mockResolvedValue({
+    status: 'authenticated',
+    session: { user: { id: 'u1', email: 'owner@example.com', name: 'Owner' }, expiresAt: 1 },
+  }),
+  login: vi.fn(),
+  logout: vi.fn().mockResolvedValue(undefined),
+}));
+
 import { plannerApi } from '@/lib/planner-api';
 import { profileApi } from '@/lib/profile-api';
+import { fetchSession } from '@/lib/auth-api';
 import PlannerLayout from '@/app/planner/layout';
 import PlannerPage from '@/app/planner/page';
 import ProfileLayout from '@/app/profile/layout';
@@ -78,6 +92,12 @@ beforeEach(() => {
   pathname.mockReturnValue('/planner');
   listPlans.mockResolvedValue(ok([plan()]) as never);
   vi.mocked(profileApi.getProfile).mockResolvedValue(ok({}) as never);
+  // `restoreAllMocks` below drops the factory implementation, so the session
+  // answer is re-armed for every test.
+  vi.mocked(fetchSession).mockResolvedValue({
+    status: 'authenticated',
+    session: { user: { id: 'u1', email: 'owner@example.com', name: 'Owner' }, expiresAt: 1 },
+  });
 });
 
 afterEach(() => {

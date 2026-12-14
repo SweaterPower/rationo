@@ -20,6 +20,12 @@ export const users = pgTable('users', {
   email: varchar('email', { length: 255 }).notNull().unique(),
   name: varchar('name', { length: 255 }),
   clerkId: varchar('clerk_id', { length: 255 }).unique(),
+  /**
+   * scrypt password hash for the self-hosted login mode (R-7.2).
+   * Null means "no password set" — such a user cannot log in by password.
+   * Format: `scrypt$N$r$p$salt$hash` (see `apps/api/src/services/password.ts`).
+   */
+  passwordHash: text('password_hash'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

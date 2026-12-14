@@ -8,6 +8,8 @@
  */
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { AuthGuard } from './AuthGuard';
+import { LogoutButton } from './LogoutButton';
 
 const NAV = [
   { href: '/planner', label: 'Meal Plans', icon: '📋' },
@@ -75,12 +77,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
               Profile
             </Link>
+            {/* R-7.2: clears the HttpOnly session cookie, then leaves for /login. */}
+            <LogoutButton />
           </nav>
         </div>
       </aside>
 
       <main id="main-content" className="flex-1 overflow-y-auto">
-        {children}
+        {/* R-7.2: no page inside the shell renders before the session is known. */}
+        <AuthGuard>{children}</AuthGuard>
       </main>
     </div>
   );

@@ -256,6 +256,32 @@ stack's promises (loopback ports, named volumes, healthchecks, restart policy,
 secrets not baked in, the env file git-ignored). The launcher runs the first
 one itself before it builds.
 
+## Creating the login user
+
+The web UI asks for an email and a password; there is no public sign-up,
+because a self-hosted Rationo belongs to one person. Create the user once, on
+the server, with a password of at least 8 characters:
+
+```bash
+docker compose -f docker/docker-compose.selfhost.yml exec api \
+  node scripts/create-user.mjs --email you@example.com --name "Your name"
+```
+
+It asks for the password on the terminal (it is not echoed and never lands in
+your shell history) and can be re-run to reset the password later. It runs
+inside the `api` container, so `DATABASE_URL` is already the right one. (The
+self-host compose file has no one-off `app` service; the development file does,
+see `docs/README.md`.)
+
+Password login is on when `AUTH_MODE=password` **or** when the API runs in
+production — a public deployment never accepts the development
+`X-User-Id` header. Two optional settings:
+
+| Setting | Effect |
+|---------|--------|
+| `SESSION_COOKIE_SECURE=0` | Lets the login cookie travel over plain http. Leave unset when you serve the app over https; the API sets `Secure` from `X-Forwarded-Proto` on its own. |
+| `CORS_ORIGINS=https://…` | When the web app and the API are on different origins, list the allowed origins (comma-separated). Unset reflects any origin. |
+
 ## Changing AUTH_SECRET
 
 `AUTH_SECRET` signs the bearer tokens agents use (and is required for the api
@@ -285,7 +311,9 @@ Rotating it is deliberate and immediate:
 3. **Start again:** `node scripts/selfhost-up.mjs` (or `$COMPOSE up -d`).
 4. **Re-issue agent tokens** with the new secret and put them where the agents
    read them (`RATIONO_AGENT_TOKEN`). Every token signed with the old secret now
-   gets a 401 — by design.
+   gets a 401 — by design. Browser sessions are signed with the same secret, so
+   log in again once with the password from
+   [Creating the login user](#creating-the-login-user).
 
 Notes:
 
@@ -293,8 +321,11 @@ Notes:
   rotates **both** secrets, and the Postgres one is the trap described above.
   Use it only when you also intend to deal with the database password (put the
   old one back, or recreate the volume, which deletes the data).
-- The app's own browser sessions are not affected by this secret; it is agent
-  auth.
+- Browser sessions **are** affected: the login cookie is signed with
+  `AUTH_SECRET` too, so rotating it logs everyone out of the web UI. That is
+  usually what you want after a leak.
+- The login user is not created by the rotation. See
+  [Creating the login user](#creating-the-login-user).
 - To **keep** old tokens on a new machine, copy the previous
   `docker/.env.selfhost` over before the first start there; the dump's
   `rationo` role password matches it and tokens stay valid. Full walkthrough in

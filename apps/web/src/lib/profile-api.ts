@@ -6,7 +6,7 @@
  * Shares request plumbing via `http.ts`.
  */
 
-import { requestJson, DEFAULT_DEV_USER_ID, type ApiResult } from './http';
+import { requestJson, type ApiResult } from './http';
 
 export interface UserProfilePayload {
   dietaryRestrictions?: string[];
@@ -23,7 +23,8 @@ export interface UserProfilePayload {
 export type { ApiResult };
 
 class ProfileClient {
-  private userId = DEFAULT_DEV_USER_ID;
+  // Session mode: the cookie identifies the user, no X-User-Id header (R-7.2).
+  private userId = '';
 
   private request<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
     return requestJson<T>({ method, path, body, userId: this.userId });

@@ -5,7 +5,7 @@
  * does not depend on chat concepts. Shares request plumbing via `http.ts`.
  */
 
-import { requestJson, DEFAULT_DEV_USER_ID, type ApiResult } from './http';
+import { requestJson, type ApiResult } from './http';
 
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack_1' | 'snack_2';
 
@@ -63,7 +63,10 @@ export interface ShoppingItem {
 export type { ApiResult };
 
 class PlannerClient {
-  private userId = DEFAULT_DEV_USER_ID;
+  // Empty = password/session mode: the browser sends the HttpOnly session
+  // cookie (same-origin) and no X-User-Id header. A real user id is only set
+  // explicitly by dev tooling/tests (R-7.2).
+  private userId = '';
 
   private request<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
     return requestJson<T>({ method, path, body, userId: this.userId });
