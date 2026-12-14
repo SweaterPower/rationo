@@ -269,9 +269,17 @@ docker compose -f docker/docker-compose.selfhost.yml exec api \
 
 It asks for the password on the terminal (it is not echoed and never lands in
 your shell history) and can be re-run to reset the password later. It runs
-inside the `api` container, so `DATABASE_URL` is already the right one. (The
-self-host compose file has no one-off `app` service; the development file does,
-see `docs/README.md`.)
+inside the running `api` container of the production image, so `DATABASE_URL`
+is already the right one and nothing has to be installed on the server: the
+script is plain JavaScript that ships in the image and uses the compiled
+database package, so no extra tools are needed on the server. (The development
+compose file has its own one-off `app` service, see `docs/README.md`.)
+
+The password is stored as a salt+scrypt hash in the same format the login
+checks, and the account's email is lowercased. If the user already exists, only
+the password is replaced — their plans and profile stay. A deployment that has
+been upgraded from before R-7.2 has no password yet: run the command once and
+the login page starts working for that email.
 
 Password login is on when `AUTH_MODE=password` **or** when the API runs in
 production — a public deployment never accepts the development
