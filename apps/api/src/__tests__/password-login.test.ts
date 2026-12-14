@@ -384,4 +384,56 @@ describe('password login (R-7.2)', () => {
     expect(res.status).toBe(503);
     expect(res.headers.get('Set-Cookie')).toBeNull();
   });
+
+  it('rate-limits and temporarily locks a pair after repeated failures, then resets on success (R-7.3)', async () => {
+    await seedUser();
+    const { loginThrottle } = await import('../middleware/login-throttle');
+    loginThrottle.reset();
+    const app = await buildApp();
+    const headers = { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.9' };
+    const attempt = (password: string) =>
+      app.request('/api/auth/login', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ email: 'owner@example.com', password }),
+      });
+
+    // Free attempts answer the generic 401 — indistinguishable from an unknown email.
+    for (let i = 0; i < 3; i++) {
+      const res = await attempt('wrong-' + i);
+      expect(res.status).toBe(401);
+      expect((await res.json()) as any).toEqual({
+        success: false,
+        error: 'Invalid email or password',
+      });
+    }
+    // From the fourth attempt the pair is paused: 429 before the password is even checked.
+    const paused = await attempt('wrong-3');
+    expect(paused.status).toBe(429);
+    expect(paused.headers.get('Retry-After')).toBe('1');
+    expect(paused.headers.get('X-Login-Throttle')).toBe('paused');
+    expect(paused.headers.get('Cache-Control')).toBe('no-store');
+    // Even the right password is refused while the pause is on.
+    const rightWhilePaused = await attempt(PASSWORD);
+    expect(rightWhilePaused.status).toBe(429);
+
+    // After the lock threshold the pair is temporarily locked.
+    for (let i = 0; i < 3; i++) loginThrottle.recordFailure('203.0.113.9\u0000owner@example.com');
+    const locked = await attempt(PASSWORD);
+    expect(locked.status).toBe(429);
+    expect(locked.headers.get('X-Login-Throttle')).toBe('locked');
+    expect(Number(locked.headers.get('Retry-After'))).toBeGreaterThan(60);
+    const lockedBody = (await locked.json()) as any;
+    expect(lockedBody.error).toMatch(/Too many failed attempts/);
+
+    // A successful login (while the pair is still allowed) resets the counter.
+    loginThrottle.reset();
+    for (let i = 0; i < 2; i++) expect((await attempt('wrong')).status).toBe(401);
+    const ok = await attempt(PASSWORD);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('Set-Cookie')).toBeTruthy();
+    expect(loginThrottle.failuresFor('203.0.113.9\u0000owner@example.com')).toBe(0);
+    // With the history cleared the free attempts are available again.
+    expect((await attempt('wrong')).status).toBe(401);
+  });
 });

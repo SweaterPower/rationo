@@ -18,7 +18,8 @@ export interface LoginUser {
  * Deliberately small: one lookup by email, one constant-time hash comparison,
  * and a generic `null` for every failure (unknown email, no password set, wrong
  * password) so the endpoint cannot be used to enumerate accounts. Brute-force
- * throttling is R-7.3 — this class only verifies.
+ * protection lives in the login route (middleware/login-throttle.ts, R-7.3):
+ * it keys on IP+email and counts the attempt before this comparison runs.
  */
 export class AuthService {
   /** Verifies email + password. Returns the user or `null`. Never throws on bad input. */

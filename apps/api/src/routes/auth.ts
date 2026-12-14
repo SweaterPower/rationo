@@ -8,6 +8,12 @@ import { AuthService } from '../services/auth.js';
 import { logger } from '../middleware/logger.js';
 import { isUntrustedPeer } from '../middleware/trust-proxy.js';
 import {
+  clientIp,
+  loginThrottle,
+  loginThrottleKey,
+  throttleHeaders,
+} from '../middleware/login-throttle.js';
+import {
   DEFAULT_SESSION_TTL_SECONDS,
   clearedSessionCookie,
   cookieSecureFor,
@@ -109,11 +115,64 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
   }
 
   const { email, password } = c.req.valid('json');
+  // Brute-force gate (R-7.3): a pair that failed too often is paused or
+  // temporarily locked before the scrypt hash is even attempted. The key is
+  // IP + email, so a real account cannot be hammered from one address and an
+  // unknown email is counted identically — the limiter never reveals which.
+  const ip = clientIp(c);
+  const throttleKey = loginThrottleKey(ip, email);
+  const gate = loginThrottle.check(throttleKey);
+  if (!gate.allowed) {
+    c.header('Cache-Control', 'no-store');
+    for (const [name, value] of Object.entries(
+      throttleHeaders(gate.retryAfterSeconds, gate.locked),
+    )) {
+      c.header(name, value);
+    }
+    logger.warn(
+      {
+        email: email.trim().toLowerCase(),
+        locked: gate.locked,
+        retryAfterSeconds: gate.retryAfterSeconds,
+      },
+      'Password login throttled',
+    );
+    return c.json(
+      {
+        success: false,
+        error: gate.locked
+          ? 'Too many failed attempts. Try again later.'
+          : 'Too many requests. Try again later.',
+        retryAfterSeconds: gate.retryAfterSeconds,
+      },
+      429,
+    );
+  }
+
   const user = await authService.verifyLogin(email, password);
   if (!user) {
-    logger.warn({ ip: c.req.header('X-Forwarded-For') ?? null }, 'Password login failed');
+    const outcome = loginThrottle.recordFailure(throttleKey);
+    logger.warn(
+      {
+        ip,
+        email: email.trim().toLowerCase(),
+        locked: outcome.locked,
+        retryAfterSeconds: outcome.retryAfterSeconds,
+      },
+      'Password login failed',
+    );
+    if (outcome.retryAfterSeconds > 0) {
+      for (const [name, value] of Object.entries(
+        throttleHeaders(outcome.retryAfterSeconds, outcome.locked),
+      )) {
+        c.header(name, value);
+      }
+    }
     return c.json({ success: false, error: LOGIN_FAILED }, 401);
   }
+
+  // A good password resets the pair's failure count and lock.
+  loginThrottle.recordSuccess(throttleKey);
 
   const expiresAt = Math.floor(Date.now() / 1000) + DEFAULT_SESSION_TTL_SECONDS;
   const token = issueSessionToken({ userId: user.id, expiresAt }, secret);
