@@ -279,7 +279,8 @@ production — a public deployment never accepts the development
 
 | Setting | Effect |
 |---------|--------|
-| `SESSION_COOKIE_SECURE=0` | Lets the login cookie travel over plain http. Leave unset when you serve the app over https; the API sets `Secure` from `X-Forwarded-Proto` on its own. |
+| `SESSION_COOKIE_SECURE=0` | Lets the login cookie travel over plain http. Leave unset when you serve the app over https; the API sets `Secure` from nginx's `X-Forwarded-Proto` on its own. |
+| `TRUST_PROXY` | `loopback` (pinned in the compose file) | `X-Forwarded-*` counts only when the request came from 127.0.0.1/::1, i.e. the nginx on this box; from anywhere else the headers are ignored. `off` is for a LAN box with no proxy in front. |
 | `CORS_ORIGINS=https://…` | When the web app and the API are on different origins, list the allowed origins (comma-separated). Unset reflects any origin. |
 
 ## Changing AUTH_SECRET
@@ -352,10 +353,15 @@ What the stack does for it (backlog R-7.1, enforced by
 - The API and its healthcheck talk to each other inside the container, never
   through nginx — otherwise every health probe would have to pass the log in
   screen that R-7.2 adds.
-- **Rationo does not trust `X-Forwarded-*` yet.** The API has no trust-proxy
-  switch, so the client address in its logs and rate-limit buckets is the one
-  nginx connects from. Do **not** add `proxy_set_header X-Forwarded-For` yet:
-  a client could then choose its own bucket. R-7.4/R-7.5 add real support.
+- **`X-Forwarded-*` is believed only from nginx on the same box.** The API
+  reads the TCP peer's address, and unless it is `127.0.0.1`/`::1` it drops
+  `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Real-IP` and friends before the
+  rate limiter or the login cookie logic can see them (the switch is
+  `TRUST_PROXY`, pinned to `loopback` in the compose file). So the blocks below
+  **set** `X-Forwarded-For $remote_addr` — never `$proxy_add_x_forwarded_for`:
+  appending would keep a client's own first entry, and the per-client login
+  limit keys on exactly that. `X-Forwarded-Proto $scheme` is what makes the
+  login cookie come back with `Secure`.
 
 ### Step 1 — start the stack
 
@@ -412,8 +418,9 @@ server {
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
-        # Deliberately no client-address forwarding: the API cannot tell a
-        # real proxy from a client yet (R-7.4).
+        # Set, never append: the API trusts this header from loopback, and an
+        # appended list would keep a client-chosen first entry (R-7.1).
+        proxy_set_header X-Forwarded-For   $remote_addr;
         proxy_set_header Connection        "";
     }
 
@@ -424,6 +431,7 @@ server {
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For   $remote_addr;
         proxy_set_header Connection        "";
     }
 

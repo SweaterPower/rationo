@@ -6,6 +6,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { AuthService } from '../services/auth.js';
 import { logger } from '../middleware/logger.js';
+import { isUntrustedPeer } from '../middleware/trust-proxy.js';
 import {
   DEFAULT_SESSION_TTL_SECONDS,
   clearedSessionCookie,
@@ -89,8 +90,10 @@ function sessionSecret(): string | null {
  * the request reaches the API as plain http), then from the `Origin` the browser
  * sent, then from a configured public https URL.
  */
-function isSecureRequest(c: { req: { header(name: string): string | undefined } }): boolean {
-  return cookieSecureFor({ header: (name) => c.req.header(name) });
+function isSecureRequest(c: Context): boolean {
+  // Only the local proxy's X-Forwarded-Proto is believed; any other peer's
+  // claim is dropped by the trust-proxy middleware (R-7.1).
+  return cookieSecureFor({ header: (name) => c.req.header(name) }, !isUntrustedPeer(c));
 }
 
 /**

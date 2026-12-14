@@ -75,13 +75,21 @@ export function verifySessionToken(
  * `SESSION_COOKIE_SECURE` wins when set explicitly (1/true or 0/false);
  * otherwise TLS is inferred from the request (`X-Forwarded-Proto`) or the public
  * origin, so plain-loopback dev stays usable.
+ *
+ * Behind nginx the API only sees plain http, so `X-Forwarded-Proto` is the real
+ * signal — and it is only believable when the peer is the local proxy (R-7.1).
+ * Read it through the trust-proxy filter: a forwarded protocol from anywhere
+ * else is a client's claim, not nginx's.
  */
-export function cookieSecureFor(c: { header(name: string): string | undefined }): boolean {
+export function cookieSecureFor(
+  c: { header(name: string): string | undefined },
+  peerIsProxy = true,
+): boolean {
   const forced = process.env.SESSION_COOKIE_SECURE?.trim().toLowerCase();
   if (forced === '1' || forced === 'true' || forced === 'yes') return true;
   if (forced === '0' || forced === 'false' || forced === 'no') return false;
 
-  const proto = c.header('X-Forwarded-Proto');
+  const proto = peerIsProxy ? c.header('X-Forwarded-Proto') : undefined;
   if (proto) return proto.split(',')[0]!.trim().toLowerCase() === 'https';
 
   const origin = c.header('Origin') ?? '';

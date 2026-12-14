@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { serve } from '@hono/node-server';
 import { pinoLogger } from './middleware/logger.js';
+import { trustProxy } from './middleware/trust-proxy.js';
 import { authMiddleware, passwordModeEnabled } from './middleware/auth.js';
 import { provisionUserMiddleware } from './middleware/provision-user.js';
 import { rateLimit } from './middleware/rate-limit.js';
@@ -19,6 +20,12 @@ import mealPlanRoutes from './routes/meal-plans.js';
 import plannerRoutes from './routes/planner.js';
 
 const app = new Hono();
+
+// Trust proxy first (R-7.1): behind nginx X-Forwarded-* is nginx's word, but
+// only when the peer is loopback. Everything mounted below — logger, rate
+// limit (keys on the forwarded address for anonymous callers), session cookie
+// flags — reads those headers, so the filter has to run before them.
+app.use('*', trustProxy());
 
 // Global middleware.
 //

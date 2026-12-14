@@ -218,43 +218,59 @@ check('a stray SELFHOST_BIND=0.0.0.0 cannot open the stack to the world', () => 
   }
 });
 
-check('nothing in the stack trusts X-Forwarded-* until the API can', () => {
-  // Hono has no trust-proxy switch, so the API would take a client's
-  // X-Forwarded-For at face value (rate-limit keys are derived from it). The
-  // safe default is: the proxy must not pass it, and the stack must not
-  // pretend it is configured. When R-7.4/R-7.5 add real support, this check
-  // is the place that flips.
+// R-7.1 flipped this from "nothing trusts X-Forwarded-*" to "only the local
+// proxy is trusted". The API now has a trust-proxy filter, so the stack pins
+// TRUST_PROXY=loopback and the verifier checks both halves: the switch is set
+// to the safe value in the file, and the code really distrusts non-loopback
+// peers (a stranger's X-Forwarded-For/X-Forwarded-Proto is dropped).
+check('X-Forwarded-* is trusted only from the loopback proxy', () => {
   const text = readFileSync(selfhostCompose, 'utf8');
+  const live = text
+    .split('\n')
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n');
   assert(
-    text.indexOf('TRUST_PROXY') === -1,
-    'compose sets a trust-proxy switch the API does not implement',
+    /TRUST_PROXY:\s*'loopback'/.test(live),
+    'compose must pin TRUST_PROXY to loopback (the API distrusts forwarded headers elsewhere)',
   );
-  // Where the risk actually lives: the rate limiter keys on a client-supplied
-  // header when there is no user yet.
+  assert(
+    text.indexOf('SELFHOST_BIND') === -1 || !/ports:[\s\S]*\$\{SELFHOST_BIND/.test(live),
+    'a bind variable must never reach ports:',
+  );
+  const trustProxy = (() => {
+    try {
+      return readFileSync(
+        join(repoRoot, 'apps', 'api', 'src', 'middleware', 'trust-proxy.ts'),
+        'utf8',
+      );
+    } catch {
+      return '';
+    }
+  })();
+  assert(trustProxy.length > 0, 'apps/api/src/middleware/trust-proxy.ts is missing');
+  assert(
+    /trustProxy\(\)/.test(readFileSync(join(repoRoot, 'apps', 'api', 'src', 'index.ts'), 'utf8')),
+    'the trust-proxy middleware is not mounted in apps/api/src/index.ts',
+  );
+  assert(
+    /LOOPBACK/.test(trustProxy) && /127\.0\.0\.1/.test(trustProxy),
+    'the trust-proxy filter no longer keys on the loopback peer',
+  );
+  // Where the risk lives: the rate limiter keys on X-Forwarded-For while there
+  // is no user yet. With the filter mounted first that header is only present
+  // when the proxy sent it, so nginx must *pin* it to $remote_addr — an
+  // appended list would let a client's value choose the bucket and the
+  // per-client login limit would be bypassable by rotating the first entry.
   const limiter = readFileSync(
     join(repoRoot, 'apps', 'api', 'src', 'middleware', 'rate-limit.ts'),
     'utf8',
   );
-  // The one existing use is the literal below: after auth has failed there is
-  // no user, and the header only keeps unrelated anonymous callers in separate
-  // buckets. Trust-proxy support would look different — an option, or the
-  // header consulted for the *authenticated* key / remote address.
-  const trusted = [];
-  if (/forwardedFor|remoteAddress|clientIp|trustedProxies|trustProxy/i.test(limiter)) {
-    trusted.push('rate-limit.ts');
-  }
-  if (!/c\.req\.header\('x-forwarded-for'\)/.test(limiter)) {
-    trusted.push('rate-limit.ts (header source changed)');
-  }
   assert(
-    trusted.length === 0,
-    'trust-proxy support appeared in ' +
-      trusted.join(', ') +
-      ' — update this check, ' +
-      'the compose comments and docs/self-host.md together',
+    /c\.req\.header\('x-forwarded-for'\)/.test(limiter),
+    'rate-limit.ts no longer keys anonymous callers on X-Forwarded-For — ' +
+      'update this check, the compose comments and docs/self-host.md together',
   );
-  // nginx must not be taught to forward the header either, as long as the API
-  // would believe it.
+  // nginx must pin the header, not append to it.
   const runbook = readFileSync(join(repoRoot, 'docs', 'self-host.md'), 'utf8');
   // "Do **not** add proxy_set_header X-Forwarded-For" is the opposite of a
   // directive. Count the directive only inside a fenced nginx block, and only

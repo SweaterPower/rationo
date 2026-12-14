@@ -306,15 +306,37 @@ describe('password login (R-7.2)', () => {
     await seedUser();
     const app = await buildApp();
 
-    const res = await app.request('/api/auth/login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Forwarded-Proto': 'https',
+    // nginx is the local proxy: only its forwarded proto is believed (R-7.1),
+    // so the request is made with a loopback peer.
+    const res = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-Proto': 'https',
+        },
+        body: JSON.stringify({ email: 'owner@example.com', password: PASSWORD }),
       },
-      body: JSON.stringify({ email: 'owner@example.com', password: PASSWORD }),
-    });
+      { socket: { remoteAddress: '127.0.0.1' } },
+    );
     expect(res.headers.get('Set-Cookie')).toMatch(/;\s*Secure/i);
+
+    // The same header from a stranger is a claim, not TLS: no Secure, and no
+    // cookie that would be silently dropped on the plain-http LAN.
+    const spoofed = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-Proto': 'https',
+        },
+        body: JSON.stringify({ email: 'owner@example.com', password: PASSWORD }),
+      },
+      { socket: { remoteAddress: '203.0.113.9' } },
+    );
+    expect(spoofed.headers.get('Set-Cookie')).not.toMatch(/;\s*Secure/i);
 
     // An explicit opt-out wins (plain-http LAN development).
     process.env.SESSION_COOKIE_SECURE = '0';

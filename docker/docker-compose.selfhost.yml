@@ -44,9 +44,14 @@
 #     for the same reason the browser is told "same origin", never an inner
 #     port, and a rule that sends 127.0.0.1:3000/3001 itself must place the
 #     Rationo blocks *before* it (docs/self-host.md).
-# Rationo itself does not trust X-Forwarded-* yet: the API has no
-# trust-proxy switch, and adding one is apps/api (R-7.4/R-7.5). nginx must not
-# pass the client's X-Forwarded-For until then — see docs/self-host.md.
+# The API trusts X-Forwarded-* only from a loopback peer (R-7.1): the fetch
+# adapter hands it the socket address, and anything that is not 127.0.0.1/::1
+# has its forwarded headers dropped before the rate limiter or the session
+# cookie flags read them. That is exactly the nginx-on-the-same-box case:
+# nginx rewrites X-Forwarded-For to $remote_addr (never appends), and passes
+# X-Forwarded-Proto so the login cookie comes back with Secure. TRUST_PROXY is
+# pinned below rather than taken from the env file, and TRUST_PROXY=off is for
+# a LAN box with no proxy in front (see docs/self-host.md).
 
 name: rationo-selfhost
 
@@ -116,6 +121,10 @@ services:
       # Signs agent bearer tokens. Generated at first start; empty makes the
       # entrypoint exit with a FATAL instead of running unsigned.
       AUTH_SECRET: ${AUTH_SECRET:-}
+      # Pinned: forwarded headers are believed only from the local proxy. The
+      # nginx runbook rewrites X-Forwarded-For to the real client, so login
+      # rate-limit buckets stay per-client instead of collapsing into one.
+      TRUST_PROXY: 'loopback'
       # Optional third-party keys — empty means the feature degrades, not fails.
       SPOONACULAR_API_KEY: ${SPOONACULAR_API_KEY:-}
       THEMEALDB_API_KEY: ${THEMEALDB_API_KEY:-}
