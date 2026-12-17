@@ -17,7 +17,9 @@
  */
 
 export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ??
+  // `||`, not `??`: Next inlines an empty NEXT_PUBLIC_API_URL as "", and `"" ?? "/api"`
+  // stays "" — every browser call then went to /auth/login instead of /api/auth/login.
+  process.env.NEXT_PUBLIC_API_URL ||
   (typeof window === 'undefined' ? 'http://localhost:3001/api' : '/api');
 
 /** Dev-mode user id used until a real auth provider is wired up. */
