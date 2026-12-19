@@ -304,10 +304,10 @@ When you change an API endpoint, update the matching skill topic in the same PR.
 
 ### Трекер
 
-- Единственный источник «что делать» — `docs/backlog.md`. Формат и переходы статусов описаны в нём же.
-- В начале смены: прочитай этот блок, `docs/backlog.md`, и только релевантные задаче доки. Не читай весь репозиторий.
-- Взял задачу → сразу переведи её в `doing`. Закончил → `review` (не `done`!). `done` ставит только ревьюер.
-- Каждое событие — запись в `## Журнал` бэклога (1–2 строки).
+- Единственный источник «что делать» — Workboard OpenClaw, доска `rationo` (инструменты `workboard_*`; CLI `openclaw workboard list --board rationo`). `docs/backlog.md` — исторический архив (миграция 2026-12-19): не читать его для поиска задач и не обновлять.
+- В начале смены: прочитай этот блок, затем карточки доски `rationo` в Workboard (`workboard_list` / `workboard_read`), и только релевантные задаче доки. Не читай весь репозиторий.
+- Взял задачу → карточка в `running` (`workboard_claim`). Закончил → `review` (не `done`!). `done` ставит только ревьюер.
+- Каждое событие — комментарий в карточке (`workboard_comment`), 1–2 строки.
 
 ### Роли и модели
 
@@ -322,7 +322,7 @@ When you change an API endpoint, update the matching skill topic in the same PR.
 - Читать код и доки; править файлы в пределах scope задачи; писать тесты.
 - Гонять гейты и dev-стенд (docker compose), ходить curl'ом в локальный API с dev-заголовком `X-User-Id: 00000000-0000-4000-a000-000000000001`.
 - Коммитить локально: один коммит = одна задача, Conventional Commits, в теле `Task: R-x.y`.
-- Обновлять статус и журнал в `docs/backlog.md`, дописывать `docs/decisions.md`.
+- Обновлять статус и комментарии карточки в Workboard (доска `rationo`), дописывать `docs/decisions.md`.
 
 ### Спросить хозяина (статус `blocked` + запись в журнале + вопрос в чат «Rationo: вопросы»)
 
@@ -394,5 +394,5 @@ sessions_send(sessionKey="agent:main:dashboard:7fffffa8-1a75-4ce7-9011-81eba9909
 ### Экономия
 
 - Не читай файлы целиком, если нужен фрагмент. Не держи в контексте больше одной задачи.
-- Не вызывай модель для проверки «есть ли работа» — это делает триггер-скрипт `scripts/backlog-check.mjs`.
+- Не вызывай модель для проверки «есть ли работа» — смотри `openclaw workboard list --board rationo --status todo` (старый `scripts/backlog-check.mjs` и `docs/backlog.md` — архив, конвейер заморожен).
 - Если задача не решается за 3 попытки — `failed`, запись в журнал, стоп.
