@@ -14,6 +14,7 @@ const require = createRequire(import.meta.url);
 const script = require('../../../../scripts/create-user.mjs') as {
   hashPassword: (password: string) => Promise<string>;
   verifyPassword: (password: string, stored: string) => Promise<boolean>;
+  resolveDatabaseUrl: (env: Record<string, string | undefined>) => string;
 };
 
 describe('scripts/create-user.mjs', () => {
@@ -44,5 +45,25 @@ describe('scripts/create-user.mjs', () => {
   it('rejects a malformed stored value instead of throwing', async () => {
     await expect(script.verifyPassword('x', 'not-a-hash')).resolves.toBe(false);
     await expect(script.verifyPassword('x', 'scrypt$1$2$3$4$5$6')).resolves.toBe(false);
+  });
+
+  it('builds DATABASE_URL from POSTGRES_* when the explicit one is missing', () => {
+    expect(
+      script.resolveDatabaseUrl({
+        DATABASE_URL: '',
+        POSTGRES_USER: 'rationo',
+        POSTGRES_PASSWORD: 'p/ass',
+        POSTGRES_DB: 'rationo',
+        POSTGRES_HOST: 'postgres',
+        POSTGRES_PORT: '5432',
+      }),
+    ).toBe('postgres://rationo:p%2Fass@postgres:5432/rationo');
+  });
+
+  it('keeps an explicit DATABASE_URL and fails without POSTGRES_PASSWORD', () => {
+    expect(script.resolveDatabaseUrl({ DATABASE_URL: 'postgres://u:p@db/x' })).toBe(
+      'postgres://u:p@db/x',
+    );
+    expect(script.resolveDatabaseUrl({ DATABASE_URL: '', POSTGRES_PASSWORD: '' })).toBe('');
   });
 });

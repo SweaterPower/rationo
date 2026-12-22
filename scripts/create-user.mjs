@@ -24,6 +24,7 @@ import { createInterface } from 'node:readline';
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { databaseUrlFromEnv } from '../docker/build-database-url.mjs';
 
 // Kept in step with apps/api/src/services/password.ts (a unit test compares the
 // two formats end to end). The format is self-describing, so old hashes keep
@@ -100,6 +101,21 @@ async function readPassword(prompt) {
   return answer;
 }
 
+/**
+ * Resolve the database URL the same way the API entrypoint does.
+ *
+ * `docker compose exec api node scripts/create-user.mjs` skips the entrypoint,
+ * so DATABASE_URL is not exported for that one-off process. The container still
+ * carries POSTGRES_*; build the URL from those (percent-encoding included) so
+ * the documented command works without an inline env wrapper.
+ */
+export function resolveDatabaseUrl(env = process.env) {
+  const explicit = (env.DATABASE_URL ?? '').trim();
+  if (explicit) return explicit;
+  if (!env.POSTGRES_PASSWORD) return '';
+  return databaseUrlFromEnv(env);
+}
+
 async function main() {
   const email = arg('--email');
   const name = arg('--name') ?? 'Local User';
@@ -107,8 +123,9 @@ async function main() {
     console.error('Usage: node scripts/create-user.mjs --email owner@example.com [--name "Owner"]');
     process.exit(1);
   }
+  process.env.DATABASE_URL = resolveDatabaseUrl(process.env);
   if (!process.env.DATABASE_URL) {
-    console.error('DATABASE_URL is required (run inside the api container).');
+    console.error('DATABASE_URL is required (run inside the api container with POSTGRES_* set).');
     process.exit(1);
   }
 
