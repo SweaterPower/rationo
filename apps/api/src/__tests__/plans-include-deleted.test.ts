@@ -73,7 +73,9 @@ function chain(result: unknown) {
 let mockDb: ReturnType<typeof makeMockDb>;
 
 function makeMockDb() {
-  return { select: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn() };
+  const db: any = { select: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn() };
+  db.transaction = vi.fn((cb: any) => cb(db));
+  return db;
 }
 
 async function buildApp() {

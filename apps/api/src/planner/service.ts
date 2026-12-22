@@ -22,6 +22,10 @@ export const CELL_UNIQUE_CONSTRAINT = 'uq_meal_plan_items_cell';
 export const RECOVERY_WINDOW_DAYS = 30;
 const RECOVERY_WINDOW_MS = RECOVERY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
+/** The shared Drizzle connection or a transaction handle opened on it. */
+type QueryExecutor =
+  ReturnType<typeof getDb> | Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
+
 /**
  * Translate a unique-violation on the cell index into a 409 domain error.
  * Postgres.js reports `23505` on the error itself; Drizzle can wrap driver
@@ -265,7 +269,10 @@ export class PlannerService {
   }
 
   async getPlan(userId: string, planId: string) {
-    const db = getDb();
+    return this.getPlanWith(getDb(), userId, planId);
+  }
+
+  private async getPlanWith(db: QueryExecutor, userId: string, planId: string) {
     const [plan] = await db
       .select()
       .from(mealPlans)
@@ -314,149 +321,159 @@ export class PlannerService {
     patch: { title?: string | null; startDate?: string; endDate?: string; status?: string },
     expectedVersion?: number,
   ) {
-    const plan = await this.getPlan(userId, planId);
-    if (!plan) throw new PlannerError('Meal plan not found', 404);
-
-    const set: Record<string, unknown> = { updatedAt: new Date() };
-    if (patch.title !== undefined) set.title = patch.title?.trim() || null;
-    if (patch.startDate !== undefined) set.startDate = patch.startDate;
-    if (patch.endDate !== undefined) set.endDate = patch.endDate;
-    if (patch.status !== undefined) set.status = patch.status;
-
-    const nextStart = (set.startDate as string) ?? plan.startDate;
-    const nextEnd = (set.endDate as string) ?? plan.endDate;
-    if (nextEnd < nextStart) throw new PlannerError('endDate must not be before startDate');
-
     const db = getDb();
-    const conditions = [
-      eq(mealPlans.id, planId),
-      eq(mealPlans.userId, userId),
-      isNull(mealPlans.deletedAt),
-    ];
-    if (expectedVersion !== undefined) conditions.push(eq(mealPlans.version, expectedVersion));
+    return db.transaction(async (tx) => {
+      const plan = await this.getPlanWith(tx, userId, planId);
+      if (!plan) throw new PlannerError('Meal plan not found', 404);
 
-    const [row] = await db
-      .update(mealPlans)
-      .set({ ...set, version: sql`${mealPlans.version} + 1` })
-      .where(and(...conditions))
-      .returning();
+      const set: Record<string, unknown> = { updatedAt: new Date() };
+      if (patch.title !== undefined) set.title = patch.title?.trim() || null;
+      if (patch.startDate !== undefined) set.startDate = patch.startDate;
+      if (patch.endDate !== undefined) set.endDate = patch.endDate;
+      if (patch.status !== undefined) set.status = patch.status;
 
-    if (!row) {
-      if (expectedVersion !== undefined) {
-        const current = await this.getPlan(userId, planId);
-        if (current) throw new VersionConflictError(current, expectedVersion);
+      const nextStart = (set.startDate as string) ?? plan.startDate;
+      const nextEnd = (set.endDate as string) ?? plan.endDate;
+      if (nextEnd < nextStart) throw new PlannerError('endDate must not be before startDate');
+
+      const conditions = [
+        eq(mealPlans.id, planId),
+        eq(mealPlans.userId, userId),
+        isNull(mealPlans.deletedAt),
+      ];
+      if (expectedVersion !== undefined) conditions.push(eq(mealPlans.version, expectedVersion));
+
+      const [row] = await tx
+        .update(mealPlans)
+        .set({ ...set, version: sql`${mealPlans.version} + 1` })
+        .where(and(...conditions))
+        .returning();
+
+      if (!row) {
+        if (expectedVersion !== undefined) {
+          const current = await this.getPlanWith(tx, userId, planId);
+          if (current) throw new VersionConflictError(current, expectedVersion);
+        }
+        throw new PlannerError('Meal plan not found', 404);
       }
-      throw new PlannerError('Meal plan not found', 404);
-    }
 
-    // Drop items that fall outside the new range — otherwise a shrunk plan
-    // keeps invisible meals that still show up in the shopping list. Run only
-    // after the versioned UPDATE succeeded, so a rejected write (409 or 404)
-    // never soft-deletes anything.
-    if (patch.startDate !== undefined || patch.endDate !== undefined) {
-      await db
-        .update(mealPlanItems)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(
-            eq(mealPlanItems.mealPlanId, planId),
-            isNull(mealPlanItems.deletedAt),
-            sql`(${mealPlanItems.date} < ${nextStart} OR ${mealPlanItems.date} > ${nextEnd})`,
-          ),
-        );
-    }
-    return row;
+      // Drop items that fall outside the new range — otherwise a shrunk plan
+      // keeps invisible meals that still show up in the shopping list. Run in
+      // the same transaction as the versioned UPDATE, so a failed write
+      // (409, 404 or DB error) never soft-deletes anything.
+      if (patch.startDate !== undefined || patch.endDate !== undefined) {
+        await tx
+          .update(mealPlanItems)
+          .set({ deletedAt: new Date() })
+          .where(
+            and(
+              eq(mealPlanItems.mealPlanId, planId),
+              isNull(mealPlanItems.deletedAt),
+              sql`(${mealPlanItems.date} < ${nextStart} OR ${mealPlanItems.date} > ${nextEnd})`,
+            ),
+          );
+      }
+      return row;
+    });
   }
 
   async deletePlan(userId: string, planId: string) {
     // Soft delete: mark the plan (and its items) deleted; recovery is possible.
     const db = getDb();
     const now = new Date();
-    const [row] = await db
-      .update(mealPlans)
-      .set({ deletedAt: now, updatedAt: now, version: sql`${mealPlans.version} + 1` })
-      .where(
-        and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt)),
-      )
-      .returning({ id: mealPlans.id });
-    if (!row) throw new PlannerError('Meal plan not found', 404);
-    await db
-      .update(mealPlanItems)
-      .set({ deletedAt: now })
-      .where(and(eq(mealPlanItems.mealPlanId, planId), isNull(mealPlanItems.deletedAt)));
-    await db
-      .update(shoppingListItems)
-      .set({ deletedAt: now })
-      .where(and(eq(shoppingListItems.mealPlanId, planId), isNull(shoppingListItems.deletedAt)));
-    return row;
+    return db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(mealPlans)
+        .set({ deletedAt: now, updatedAt: now, version: sql`${mealPlans.version} + 1` })
+        .where(
+          and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt)),
+        )
+        .returning({ id: mealPlans.id });
+      if (!row) throw new PlannerError('Meal plan not found', 404);
+      await tx
+        .update(mealPlanItems)
+        .set({ deletedAt: now })
+        .where(and(eq(mealPlanItems.mealPlanId, planId), isNull(mealPlanItems.deletedAt)));
+      await tx
+        .update(shoppingListItems)
+        .set({ deletedAt: now })
+        .where(and(eq(shoppingListItems.mealPlanId, planId), isNull(shoppingListItems.deletedAt)));
+      return row;
+    });
   }
 
   async restorePlan(userId: string, planId: string) {
     // Restore a soft-deleted plan within the recovery window.
     const db = getDb();
-    const [plan] = await db
-      .select()
-      .from(mealPlans)
-      .where(and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId)))
-      .limit(1);
-    if (!plan) throw new PlannerError('Meal plan not found', 404);
-    if (!plan.deletedAt) {
-      throw new PlannerError('Meal plan is not deleted', 409, { reason: 'not_deleted' });
-    }
-    if (Date.now() - new Date(plan.deletedAt).getTime() > RECOVERY_WINDOW_MS) {
-      throw new PlannerError('Meal plan can no longer be restored', 410, {
-        reason: 'recovery_window_expired',
-      });
-    }
+    return db.transaction(async (tx) => {
+      const [plan] = await tx
+        .select()
+        .from(mealPlans)
+        .where(and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId)))
+        .limit(1);
+      if (!plan) throw new PlannerError('Meal plan not found', 404);
+      if (!plan.deletedAt) {
+        throw new PlannerError('Meal plan is not deleted', 409, { reason: 'not_deleted' });
+      }
+      if (Date.now() - new Date(plan.deletedAt).getTime() > RECOVERY_WINDOW_MS) {
+        throw new PlannerError('Meal plan can no longer be restored', 410, {
+          reason: 'recovery_window_expired',
+        });
+      }
 
-    const now = new Date();
-    const [row] = await db
-      .update(mealPlans)
-      .set({ deletedAt: null, updatedAt: now, version: sql`${mealPlans.version} + 1` })
-      .where(
-        and(
-          eq(mealPlans.id, planId),
-          eq(mealPlans.userId, userId),
-          isNotNull(mealPlans.deletedAt),
-          eq(mealPlans.deletedAt, plan.deletedAt),
-        ),
-      )
-      .returning({ id: mealPlans.id });
-    if (!row) throw new PlannerError('Meal plan not found', 404);
-
-    // Only rows deleted together with the plan come back; rows the user had
-    // deleted individually before that stay deleted. Items pointing at a
-    // recipe deleted while the plan was in the trash stay deleted too — a
-    // restored plan must not expose a deleted recipe.
-    await db
-      .update(mealPlanItems)
-      .set({ deletedAt: null })
-      .where(
-        and(
-          eq(mealPlanItems.mealPlanId, planId),
-          eq(mealPlanItems.deletedAt, plan.deletedAt),
-          inArray(
-            mealPlanItems.recipeId,
-            db.select({ id: recipes.id }).from(recipes).where(isNull(recipes.deletedAt)),
+      const now = new Date();
+      const [row] = await tx
+        .update(mealPlans)
+        .set({ deletedAt: null, updatedAt: now, version: sql`${mealPlans.version} + 1` })
+        .where(
+          and(
+            eq(mealPlans.id, planId),
+            eq(mealPlans.userId, userId),
+            isNotNull(mealPlans.deletedAt),
+            eq(mealPlans.deletedAt, plan.deletedAt),
           ),
-        ),
-      );
-    await db
-      .update(shoppingListItems)
-      .set({ deletedAt: null })
-      .where(
-        and(
-          eq(shoppingListItems.mealPlanId, planId),
-          eq(shoppingListItems.deletedAt, plan.deletedAt),
-        ),
-      );
-    return row;
+        )
+        .returning({ id: mealPlans.id });
+      if (!row) throw new PlannerError('Meal plan not found', 404);
+
+      // Only rows deleted together with the plan come back; rows the user had
+      // deleted individually before that stay deleted. Items pointing at a
+      // recipe deleted while the plan was in the trash stay deleted too — a
+      // restored plan must not expose a deleted recipe.
+      await tx
+        .update(mealPlanItems)
+        .set({ deletedAt: null })
+        .where(
+          and(
+            eq(mealPlanItems.mealPlanId, planId),
+            eq(mealPlanItems.deletedAt, plan.deletedAt),
+            inArray(
+              mealPlanItems.recipeId,
+              tx.select({ id: recipes.id }).from(recipes).where(isNull(recipes.deletedAt)),
+            ),
+          ),
+        );
+      await tx
+        .update(shoppingListItems)
+        .set({ deletedAt: null })
+        .where(
+          and(
+            eq(shoppingListItems.mealPlanId, planId),
+            eq(shoppingListItems.deletedAt, plan.deletedAt),
+          ),
+        );
+      return row;
+    });
   }
 
   // ── Plan items ───────────────────────────────────────────────────────────
 
   private async assertPlanOwnership(userId: string, planId: string) {
-    const plan = await this.getPlan(userId, planId);
+    return this.assertPlanOwnershipWith(getDb(), userId, planId);
+  }
+
+  private async assertPlanOwnershipWith(db: QueryExecutor, userId: string, planId: string) {
+    const plan = await this.getPlanWith(db, userId, planId);
     if (!plan) throw new PlannerError('Meal plan not found', 404);
     return plan;
   }
@@ -622,8 +639,11 @@ export class PlannerService {
   // ── Shopping list ────────────────────────────────────────────────────────
 
   async getShoppingList(userId: string, planId: string) {
-    const plan = await this.assertPlanOwnership(userId, planId);
-    const db = getDb();
+    return this.getShoppingListWith(getDb(), userId, planId);
+  }
+
+  private async getShoppingListWith(db: QueryExecutor, userId: string, planId: string) {
+    const plan = await this.assertPlanOwnershipWith(db, userId, planId);
     const rows = await db
       .select()
       .from(shoppingListItems)
@@ -640,65 +660,76 @@ export class PlannerService {
    * does not lose that when they add one more dinner.
    */
   async regenerateShoppingList(userId: string, planId: string) {
-    await this.assertPlanOwnership(userId, planId);
     const db = getDb();
+    return db.transaction(async (tx) => {
+      // Serialize regenerations per plan: the row lock makes a concurrent call
+      // wait for this one to commit before it reads or rewrites the list.
+      const [plan] = await tx
+        .select({ id: mealPlans.id })
+        .from(mealPlans)
+        .where(
+          and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt)),
+        )
+        .for('update');
+      if (!plan) throw new PlannerError('Meal plan not found', 404);
 
-    const rows = await db
-      .select({
-        servingsPlanned: mealPlanItems.servingsPlanned,
-        title: recipes.title,
-        servings: recipes.servings,
-        ingredients: recipes.ingredients,
-      })
-      .from(mealPlanItems)
-      .innerJoin(recipes, eq(recipes.id, mealPlanItems.recipeId))
-      .where(
-        and(
-          eq(mealPlanItems.mealPlanId, planId),
-          isNull(mealPlanItems.deletedAt),
-          isNull(recipes.deletedAt),
-        ),
-      );
+      const rows = await tx
+        .select({
+          servingsPlanned: mealPlanItems.servingsPlanned,
+          title: recipes.title,
+          servings: recipes.servings,
+          ingredients: recipes.ingredients,
+        })
+        .from(mealPlanItems)
+        .innerJoin(recipes, eq(recipes.id, mealPlanItems.recipeId))
+        .where(
+          and(
+            eq(mealPlanItems.mealPlanId, planId),
+            isNull(mealPlanItems.deletedAt),
+            isNull(recipes.deletedAt),
+          ),
+        );
 
-    const lines = buildShoppingList(
-      rows.map((r) => ({
-        title: r.title,
-        servings: r.servings ?? null,
-        ingredients: (r.ingredients as string[] | null) ?? [],
-        servingsPlanned: r.servingsPlanned ?? 1,
-      })),
-    );
-
-    // Preserve checked state across regeneration.
-    const existing = await db
-      .select()
-      .from(shoppingListItems)
-      .where(and(eq(shoppingListItems.mealPlanId, planId), isNull(shoppingListItems.deletedAt)));
-    const checkedKeys = new Set(
-      existing.filter((e) => e.checked).map((e) => shoppingLineKey(e.name, e.unit)),
-    );
-
-    // Soft-delete current lines, then insert the fresh set.
-    await db
-      .update(shoppingListItems)
-      .set({ deletedAt: new Date() })
-      .where(and(eq(shoppingListItems.mealPlanId, planId), isNull(shoppingListItems.deletedAt)));
-
-    if (lines.length > 0) {
-      await db.insert(shoppingListItems).values(
-        lines.map((line, index) => ({
-          mealPlanId: planId,
-          name: line.name,
-          quantity: line.quantity === null ? null : String(line.quantity),
-          unit: line.unit,
-          category: line.category,
-          checked: checkedKeys.has(shoppingLineKey(line.name, line.unit)),
-          sortOrder: index,
+      const lines = buildShoppingList(
+        rows.map((r) => ({
+          title: r.title,
+          servings: r.servings ?? null,
+          ingredients: (r.ingredients as string[] | null) ?? [],
+          servingsPlanned: r.servingsPlanned ?? 1,
         })),
       );
-    }
 
-    return this.getShoppingList(userId, planId);
+      // Preserve checked state across regeneration.
+      const existing = await tx
+        .select()
+        .from(shoppingListItems)
+        .where(and(eq(shoppingListItems.mealPlanId, planId), isNull(shoppingListItems.deletedAt)));
+      const checkedKeys = new Set(
+        existing.filter((e) => e.checked).map((e) => shoppingLineKey(e.name, e.unit)),
+      );
+
+      // Soft-delete current lines, then insert the fresh set.
+      await tx
+        .update(shoppingListItems)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(shoppingListItems.mealPlanId, planId), isNull(shoppingListItems.deletedAt)));
+
+      if (lines.length > 0) {
+        await tx.insert(shoppingListItems).values(
+          lines.map((line, index) => ({
+            mealPlanId: planId,
+            name: line.name,
+            quantity: line.quantity === null ? null : String(line.quantity),
+            unit: line.unit,
+            category: line.category,
+            checked: checkedKeys.has(shoppingLineKey(line.name, line.unit)),
+            sortOrder: index,
+          })),
+        );
+      }
+
+      return this.getShoppingListWith(tx, userId, planId);
+    });
   }
 
   async setShoppingItemChecked(userId: string, planId: string, itemId: string, checked: boolean) {
@@ -724,30 +755,42 @@ export class PlannerService {
     planId: string,
     input: { name: string; quantity?: number | null; unit?: string | null; category?: string },
   ) {
-    await this.assertPlanOwnership(userId, planId);
     if (!input.name?.trim()) throw new PlannerError('Item name is required');
 
     const db = getDb();
-    const [orderRow] = await db
-      .select({ maxOrder: sql<number>`coalesce(max(${shoppingListItems.sortOrder}), 0)::int` })
-      .from(shoppingListItems)
-      .where(and(eq(shoppingListItems.mealPlanId, planId), isNull(shoppingListItems.deletedAt)));
-    const maxOrder = orderRow?.maxOrder ?? 0;
+    return db.transaction(async (tx) => {
+      // Lock the plan row so two concurrent adds cannot read the same max
+      // sort_order and end up sharing it.
+      const [plan] = await tx
+        .select({ id: mealPlans.id })
+        .from(mealPlans)
+        .where(
+          and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt)),
+        )
+        .for('update');
+      if (!plan) throw new PlannerError('Meal plan not found', 404);
 
-    const [row] = await db
-      .insert(shoppingListItems)
-      .values({
-        mealPlanId: planId,
-        name: input.name.trim(),
-        quantity:
-          input.quantity === null || input.quantity === undefined ? null : String(input.quantity),
-        unit: input.unit ?? null,
-        category: input.category ?? 'other',
-        checked: false,
-        sortOrder: maxOrder + 1,
-      })
-      .returning();
-    return row!;
+      const [orderRow] = await tx
+        .select({ maxOrder: sql<number>`coalesce(max(${shoppingListItems.sortOrder}), 0)::int` })
+        .from(shoppingListItems)
+        .where(and(eq(shoppingListItems.mealPlanId, planId), isNull(shoppingListItems.deletedAt)));
+      const maxOrder = orderRow?.maxOrder ?? 0;
+
+      const [row] = await tx
+        .insert(shoppingListItems)
+        .values({
+          mealPlanId: planId,
+          name: input.name.trim(),
+          quantity:
+            input.quantity === null || input.quantity === undefined ? null : String(input.quantity),
+          unit: input.unit ?? null,
+          category: input.category ?? 'other',
+          checked: false,
+          sortOrder: maxOrder + 1,
+        })
+        .returning();
+      return row!;
+    });
   }
 
   async deleteShoppingItem(userId: string, planId: string, itemId: string) {
