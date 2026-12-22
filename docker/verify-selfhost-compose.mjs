@@ -610,6 +610,8 @@ check('the one-command launcher validates, waits for health and fails loudly', (
   );
   assert(launcher.indexOf('ensureSelfhostEnv') !== -1, 'launcher must create the env file itself');
   assert(/healthy/i.test(launcher), 'launcher must wait for healthy services');
+  assert(/s\.Health/.test(launcher), 'launcher must read Compose v5 Health field, not only State');
+  assert(/s\.State/.test(launcher), 'launcher must still inspect State for exited/dead services');
   assert(launcher.indexOf('process.exit(1)') !== -1, 'launcher must exit non-zero on failure');
 });
 

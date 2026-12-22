@@ -116,7 +116,14 @@ for (;;) {
     })
     .filter(Boolean);
 
-  const broken = services.filter((s) => /unhealthy|exited|dead/i.test(s.State || ''));
+  // Compose v5 reports State: "running" and Health: "healthy" as separate
+  // fields (older versions folded "healthy" into State). Read both so a
+  // healthy stack is not mistaken for a starting one.
+  const isBroken = (s) =>
+    /unhealthy|exited|dead/i.test(s.State || '') || /unhealthy/i.test(s.Health || '');
+  const isHealthy = (s) => (s.Health ? /healthy/i.test(s.Health) : /running/i.test(s.State || ''));
+
+  const broken = services.filter(isBroken);
   if (broken.length > 0) {
     run(['logs', '--tail', '40', ...broken.map((s) => s.Service)]);
     fail(
@@ -126,7 +133,7 @@ for (;;) {
         '), or an empty AUTH_SECRET.',
     );
   }
-  if (services.length > 0 && services.every((s) => /healthy/i.test(s.State || ''))) break;
+  if (services.length > 0 && services.every(isHealthy)) break;
   if (Date.now() > deadline) {
     run(['ps']);
     fail(
