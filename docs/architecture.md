@@ -241,7 +241,8 @@ Status: **implemented** for recipes and meal plans.
 `deleted_at TIMESTAMPTZ NULL` on mutable tables; every read filters
 `deleted_at IS NULL`. Partial unique indexes let a deleted row free its slot.
 
-Status: **implemented** for plans (`POST /api/planner/plans/{id}/restore`);
+Status: **implemented** for plans (`POST /api/planner/plans/{id}/restore`, enforcing
+the 30-day recovery window);
 recipes and plan items are soft-deleted but have no restore route yet, so their
 MCP previews say so in `warning`. Hard delete after 30 days is still pending.
 

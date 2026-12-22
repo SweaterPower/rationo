@@ -144,9 +144,11 @@ No entity is hard-deleted by user action. Every mutable table has:
 
 - `deleted_at TIMESTAMPTZ NULL` — set on delete.
 - All read queries filter `WHERE deleted_at IS NULL` (default scope).
-- `restore: POST /api/planner/plans/{id}/restore` exists, for meal plans only. The 30-day
-  recovery window is the promise, not an enforced rule: no nightly hard-delete job
-  exists yet, so a plan older than 30 days still restores.
+- `restore: POST /api/planner/plans/{id}/restore` exists, for meal plans only. It
+  enforces the 30-day recovery window: a plan deleted more than 30 days ago is rejected
+  with `410` (`details.reason = "recovery_window_expired"`). Only rows deleted together
+  with the plan come back; rows deleted individually and items whose recipe was deleted
+  stay deleted.
 - Recipes and plan items are soft-deleted but have no restore route; their MCP
   previews say so in `warning`.
 - After 30 days, a nightly job hard-deletes soft-deleted rows (deferred to a later

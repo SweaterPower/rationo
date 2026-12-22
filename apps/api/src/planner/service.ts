@@ -12,11 +12,15 @@
  */
 
 import { getDb, recipes, mealPlans, mealPlanItems, shoppingListItems } from '@rationo/database';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { buildShoppingList, shoppingLineKey } from './shopping-list.js';
 
 /** Name of the partial unique index that makes a plan cell hold one live meal. */
 export const CELL_UNIQUE_CONSTRAINT = 'uq_meal_plan_items_cell';
+
+/** Soft-deleted plans can be restored for this many days after deletion. */
+export const RECOVERY_WINDOW_DAYS = 30;
+const RECOVERY_WINDOW_MS = RECOVERY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
 /**
  * Translate a unique-violation on the cell index into a 409 domain error.
@@ -323,10 +327,34 @@ export class PlannerService {
     const nextEnd = (set.endDate as string) ?? plan.endDate;
     if (nextEnd < nextStart) throw new PlannerError('endDate must not be before startDate');
 
+    const db = getDb();
+    const conditions = [
+      eq(mealPlans.id, planId),
+      eq(mealPlans.userId, userId),
+      isNull(mealPlans.deletedAt),
+    ];
+    if (expectedVersion !== undefined) conditions.push(eq(mealPlans.version, expectedVersion));
+
+    const [row] = await db
+      .update(mealPlans)
+      .set({ ...set, version: sql`${mealPlans.version} + 1` })
+      .where(and(...conditions))
+      .returning();
+
+    if (!row) {
+      if (expectedVersion !== undefined) {
+        const current = await this.getPlan(userId, planId);
+        if (current) throw new VersionConflictError(current, expectedVersion);
+      }
+      throw new PlannerError('Meal plan not found', 404);
+    }
+
     // Drop items that fall outside the new range — otherwise a shrunk plan
-    // keeps invisible meals that still show up in the shopping list.
+    // keeps invisible meals that still show up in the shopping list. Run only
+    // after the versioned UPDATE succeeded, so a rejected write (409 or 404)
+    // never soft-deletes anything.
     if (patch.startDate !== undefined || patch.endDate !== undefined) {
-      await getDb()
+      await db
         .update(mealPlanItems)
         .set({ deletedAt: new Date() })
         .where(
@@ -337,25 +365,7 @@ export class PlannerService {
           ),
         );
     }
-
-    const conditions = [
-      eq(mealPlans.id, planId),
-      eq(mealPlans.userId, userId),
-      isNull(mealPlans.deletedAt),
-    ];
-    if (expectedVersion !== undefined) conditions.push(eq(mealPlans.version, expectedVersion));
-
-    const [row] = await getDb()
-      .update(mealPlans)
-      .set({ ...set, version: sql`${mealPlans.version} + 1` })
-      .where(and(...conditions))
-      .returning();
-
-    if (!row && expectedVersion !== undefined) {
-      const current = await this.getPlan(userId, planId);
-      if (current) throw new VersionConflictError(current, expectedVersion);
-    }
-    return row!;
+    return row;
   }
 
   async deletePlan(userId: string, planId: string) {
@@ -364,7 +374,7 @@ export class PlannerService {
     const now = new Date();
     const [row] = await db
       .update(mealPlans)
-      .set({ deletedAt: now })
+      .set({ deletedAt: now, updatedAt: now, version: sql`${mealPlans.version} + 1` })
       .where(
         and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt)),
       )
@@ -382,23 +392,64 @@ export class PlannerService {
   }
 
   async restorePlan(userId: string, planId: string) {
-    // Restore a soft-deleted plan within the recovery window (enforced by the
-    // nightly hard-delete job, not here).
+    // Restore a soft-deleted plan within the recovery window.
     const db = getDb();
+    const [plan] = await db
+      .select()
+      .from(mealPlans)
+      .where(and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId)))
+      .limit(1);
+    if (!plan) throw new PlannerError('Meal plan not found', 404);
+    if (!plan.deletedAt) {
+      throw new PlannerError('Meal plan is not deleted', 409, { reason: 'not_deleted' });
+    }
+    if (Date.now() - new Date(plan.deletedAt).getTime() > RECOVERY_WINDOW_MS) {
+      throw new PlannerError('Meal plan can no longer be restored', 410, {
+        reason: 'recovery_window_expired',
+      });
+    }
+
+    const now = new Date();
     const [row] = await db
       .update(mealPlans)
-      .set({ deletedAt: null })
-      .where(and(eq(mealPlans.id, planId), eq(mealPlans.userId, userId)))
+      .set({ deletedAt: null, updatedAt: now, version: sql`${mealPlans.version} + 1` })
+      .where(
+        and(
+          eq(mealPlans.id, planId),
+          eq(mealPlans.userId, userId),
+          isNotNull(mealPlans.deletedAt),
+          eq(mealPlans.deletedAt, plan.deletedAt),
+        ),
+      )
       .returning({ id: mealPlans.id });
     if (!row) throw new PlannerError('Meal plan not found', 404);
+
+    // Only rows deleted together with the plan come back; rows the user had
+    // deleted individually before that stay deleted. Items pointing at a
+    // recipe deleted while the plan was in the trash stay deleted too — a
+    // restored plan must not expose a deleted recipe.
     await db
       .update(mealPlanItems)
       .set({ deletedAt: null })
-      .where(eq(mealPlanItems.mealPlanId, planId));
+      .where(
+        and(
+          eq(mealPlanItems.mealPlanId, planId),
+          eq(mealPlanItems.deletedAt, plan.deletedAt),
+          inArray(
+            mealPlanItems.recipeId,
+            db.select({ id: recipes.id }).from(recipes).where(isNull(recipes.deletedAt)),
+          ),
+        ),
+      );
     await db
       .update(shoppingListItems)
       .set({ deletedAt: null })
-      .where(eq(shoppingListItems.mealPlanId, planId));
+      .where(
+        and(
+          eq(shoppingListItems.mealPlanId, planId),
+          eq(shoppingListItems.deletedAt, plan.deletedAt),
+        ),
+      );
     return row;
   }
 
@@ -601,7 +652,13 @@ export class PlannerService {
       })
       .from(mealPlanItems)
       .innerJoin(recipes, eq(recipes.id, mealPlanItems.recipeId))
-      .where(and(eq(mealPlanItems.mealPlanId, planId), isNull(mealPlanItems.deletedAt)));
+      .where(
+        and(
+          eq(mealPlanItems.mealPlanId, planId),
+          isNull(mealPlanItems.deletedAt),
+          isNull(recipes.deletedAt),
+        ),
+      );
 
     const lines = buildShoppingList(
       rows.map((r) => ({

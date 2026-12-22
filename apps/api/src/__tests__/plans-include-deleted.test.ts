@@ -30,6 +30,7 @@ vi.mock('drizzle-orm', () => {
     and: stub('and'),
     asc: stub('asc'),
     inArray: stub('inArray'),
+    isNotNull: stub('isNotNull'),
     isNull: stub('isNull'),
     sql: Object.assign((...args: unknown[]) => ({ op: 'sql', args }), {}),
   };
@@ -207,7 +208,10 @@ describe('GET /api/planner/plans — deleted plans are opt-in', () => {
 
   it('restore is still reachable for a plan returned by the widened list', async () => {
     const app = await buildApp();
-    // restorePlan: update … returning [{ id }]
+    // restorePlan: select the deleted plan, then update … returning [{ id }]
+    mockDb.select
+      .mockReturnValueOnce(chain([{ ...DELETED_PLAN, deletedAt: new Date().toISOString() }]))
+      .mockReturnValue(chain([]));
     mockDb.update.mockReturnValueOnce(chain([{ id: DELETED_PLAN.id }]));
     // then the item and shopping-list un-deletes
     mockDb.update.mockReturnValue(chain([]));

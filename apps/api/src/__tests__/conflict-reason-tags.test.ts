@@ -30,6 +30,7 @@ vi.mock('drizzle-orm', () => {
     and: stub('and'),
     asc: stub('asc'),
     inArray: stub('inArray'),
+    isNotNull: stub('isNotNull'),
     isNull: stub('isNull'),
     sql: Object.assign((...args: unknown[]) => ({ op: 'sql', args }), {}),
   };
