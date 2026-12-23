@@ -1,35 +1,88 @@
 import Redis from 'ioredis';
+import { logger } from '../middleware/logger.js';
 
 let redis: Redis | null = null;
+let lastConnectionError: string | null = null;
 
 function getRedis(): Redis {
   if (!redis) {
     const url = process.env.REDIS_URL ?? 'redis://localhost:6379';
     redis = new Redis(url, {
       maxRetriesPerRequest: 3,
+      // Fail commands fast while Redis is down instead of queueing them; the
+      // cache is optional and callers already have local fallbacks.
+      enableOfflineQueue: false,
       retryStrategy(times) {
-        if (times > 3) return null; // give up
+        // Keep reconnecting with a capped backoff. Returning null here stops
+        // the client for good, so a Redis restart would need an app restart.
         return Math.min(times * 200, 2000);
       },
       lazyConnect: true,
+    });
+    redis.on('error', (err: Error) => {
+      // ioredis retries every 2s while Redis is down; log a state change once,
+      // not the same error on every attempt.
+      if (err.message !== lastConnectionError) {
+        lastConnectionError = err.message;
+        logger.warn({ err: err.message }, 'Redis connection error');
+      }
+    });
+    redis.on('ready', () => {
+      lastConnectionError = null;
     });
   }
   return redis;
 }
 
-export async function connectRedis(): Promise<void> {
+/**
+ * Whether the shared Redis client is actually connected and usable.
+ */
+export function isRedisReady(): boolean {
+  return redis?.status === 'ready';
+}
+
+/**
+ * Attempt the initial connection and report whether Redis is ready.
+ *
+ * A failed initial connect does not stop the client: retryStrategy keeps it
+ * reconnecting in the background, so Redis recovering later restores cache,
+ * rate-limit and queue without a process restart. Callers that need to react
+ * to that recovery can use whenRedisReady().
+ */
+export async function connectRedis(): Promise<boolean> {
   const r = getRedis();
+  if (r.status === 'ready') return true;
   try {
     await r.connect();
-  } catch {
-    // Redis not available — operations will silently no-op
+  } catch (err) {
+    logger.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      'Redis unavailable; retrying in background',
+    );
   }
+  return isRedisReady();
+}
+
+/**
+ * Run a callback when the shared Redis client becomes ready. Fires
+ * immediately when it is already connected.
+ */
+export function whenRedisReady(callback: () => void): void {
+  const r = getRedis();
+  if (r.status === 'ready') {
+    callback();
+    return;
+  }
+  r.once('ready', callback);
 }
 
 export async function closeRedis(): Promise<void> {
   if (redis) {
-    await redis.quit();
+    await redis.quit().catch(() => {
+      redis?.disconnect();
+    });
     redis = null;
+    lastConnectionError = null;
   }
 }
 

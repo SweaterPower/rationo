@@ -11,8 +11,9 @@ import { rateLimit } from './middleware/rate-limit.js';
 import { idempotency } from './middleware/idempotency.js';
 import { auditTrail } from './middleware/audit.js';
 import { errorHandler } from './middleware/error.js';
-import { connectRedis } from './utils/cache.js';
+import { connectRedis, whenRedisReady } from './utils/cache.js';
 import { startValidationWorker } from './services/validation-queue.js';
+import { checkHealth } from './utils/health.js';
 import { runMigration } from '@rationo/database';
 import authRoutes from './routes/auth.js';
 import profileRoutes from './routes/profile.js';
@@ -55,8 +56,11 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-// Health check (no auth)
-app.get('/api/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }));
+// Health check (no auth): reports database and Redis readiness.
+app.get('/api/health', async (c) => {
+  const report = await checkHealth();
+  return c.json(report.body, report.statusCode);
+});
 
 // Password login/logout/session — mounted before the auth middleware, because a
 // login request has no session yet and the handlers do their own checks (R-7.2).
@@ -112,13 +116,21 @@ async function startup() {
     console.warn('🗄  Migration note:', err.message);
   }
 
-  // Connect to Redis (non-blocking — cache is optional)
-  try {
-    await connectRedis();
+  // Connect to Redis (optional). connectRedis() reports the real state and
+  // keeps reconnecting in the background, so report truthfully and start the
+  // queue worker only once Redis is actually ready.
+  const redisReady = await connectRedis();
+  if (redisReady) {
     console.log('📦 Redis cache connected');
     startValidationWorker();
-  } catch {
-    console.log('📦 Redis not available — cache disabled');
+  } else {
+    console.warn(
+      '📦 Redis not available — cache/queue disabled, in-memory rate limiting active; reconnecting in background',
+    );
+    whenRedisReady(() => {
+      console.log('📦 Redis cache connected (recovered)');
+      startValidationWorker();
+    });
   }
 
   console.log(

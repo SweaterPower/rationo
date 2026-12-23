@@ -7,8 +7,64 @@ import {
   type ValidationResponse,
 } from './validation-service.js';
 import { logger } from '../middleware/logger.js';
+import { isRedisReady } from '../utils/cache.js';
 
 const VALIDATION_QUEUE = 'recipe-validation';
+const QUEUE_TIMEOUT_MS = Number(process.env.VALIDATION_QUEUE_TIMEOUT_MS ?? 2_000);
+
+/** Raised when the BullMQ/Redis queue cannot serve a request right now. */
+export class QueueUnavailableError extends Error {
+  constructor(message = 'Validation queue unavailable: Redis is not connected') {
+    super(message);
+    this.name = 'QueueUnavailableError';
+  }
+}
+
+function assertRedisReady(): void {
+  if (!isRedisReady()) throw new QueueUnavailableError();
+}
+
+/**
+ * BullMQ clients retry forever (maxRetriesPerRequest: null), so a queue call
+ * against an unreachable Redis can otherwise hang the HTTP request. Bound the
+ * wait and turn any queue failure into a structured 503 for the route.
+ */
+function withQueueTimeout<T>(promise: Promise<T>, operation: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      promise.catch(() => {});
+      reject(new QueueUnavailableError(`Validation queue unavailable: ${operation} timed out`));
+    }, QUEUE_TIMEOUT_MS);
+
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        logger.warn(
+          { err: err instanceof Error ? err.message : String(err), operation },
+          'Validation queue operation failed',
+        );
+        reject(
+          err instanceof QueueUnavailableError
+            ? err
+            : new QueueUnavailableError(
+                `Validation queue unavailable: ${err instanceof Error ? err.message : String(err)}`,
+              ),
+        );
+      },
+    );
+  });
+}
 
 let validationQueue: Queue | null = null;
 let worker: Worker | null = null;
@@ -92,6 +148,7 @@ export async function enqueueBatchValidation(recipes: ValidationRequest[]): Prom
   batchId: string;
   jobIds: Record<string, string>;
 }> {
+  assertRedisReady();
   const queue = getQueue();
   const batchId = crypto.randomUUID();
 
@@ -103,7 +160,7 @@ export async function enqueueBatchValidation(recipes: ValidationRequest[]): Prom
     opts: { jobId: `validate-${batchId}-${recipe.recipeId}` },
   }));
 
-  const enqueued = await queue.addBulk(jobs);
+  const enqueued = await withQueueTimeout(queue.addBulk(jobs), 'enqueue');
   for (const job of enqueued) {
     const recipeId = job.data.recipeId;
     jobIds[recipeId] = job.id ?? `validate-${batchId}-${recipeId}`;
@@ -120,14 +177,15 @@ export async function getJobStatus(jobId: string): Promise<{
   result?: ValidationResponse;
   error?: string;
 }> {
+  assertRedisReady();
   const queue = getQueue();
-  const job = await queue.getJob(jobId);
+  const job = await withQueueTimeout(queue.getJob(jobId), 'status');
 
   if (!job) {
     return { status: 'unknown' };
   }
 
-  const state = await job.getState();
+  const state = await withQueueTimeout(job.getState(), 'status');
   const stateMap: Record<string, 'queued' | 'completed' | 'failed' | 'running'> = {
     wait: 'queued',
     active: 'running',
@@ -170,5 +228,9 @@ export async function stopValidationWorker(): Promise<void> {
   if (validationQueue) {
     await validationQueue.close();
     validationQueue = null;
+  }
+  if (bullmqRedis) {
+    bullmqRedis.disconnect();
+    bullmqRedis = null;
   }
 }
