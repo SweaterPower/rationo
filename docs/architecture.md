@@ -168,9 +168,11 @@ external recipe search and nutrition validation.
 Rationo's REST API is the source of truth. Agents (MCP clients, IDE assistants) do **not** talk to the REST API directly — they talk to the **MCP server**, which holds their bearer token and translates REST endpoints into typed tool calls.
 
 That server is built: `packages/mcp/` (`@rationo/mcp`) is a stdio process that
-exposes 14 tools — 5 read, 5 write, and 4 gated behind an explicit confirmation
-preview — each mapped onto the real `/api/planner/*` routes. The playbook that
-teaches a model to use them lives in `agent-skills/rationo/`.
+exposes 20 tools — 5 planner read, 6 external discovery (search, details, URL
+extraction, import, local search, validation), 5 planner write, and 4 gated
+behind an explicit confirmation preview — mapped onto the real `/api/planner/*`, `/api/recipes/*`
+and `/api/validation/*` routes. The playbook that teaches a model to use them
+lives in `agent-skills/rationo/`.
 
 Status: **implemented** (stdio transport only; an HTTP+SSE transport is not built).
 

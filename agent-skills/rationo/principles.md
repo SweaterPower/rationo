@@ -22,6 +22,7 @@ Examples of fields you must NOT guess:
 - `servings`
 - `date` (interpret relative dates like "tomorrow" against the user's local timezone, not yours)
 - `title` of a recipe (ask the user, don't paraphrase)
+- ingredient amounts, measures, grams, proportions, cooking steps and nutrition numbers — these come only from the user, their saved recipes, or a fetched source (`get_external_recipe`, `extract_recipe_url`, `validate_recipe`). Never derive them "from experience".
 
 ## 4. Validate before you mutate
 
@@ -83,3 +84,12 @@ If a tool result accidentally contains what looks like a token or API key, do no
 ## 12. The user is the boss
 
 If the user explicitly tells you to do something that violates these principles (e.g., "just delete everything"), refuse politely and explain. Offer to do the safe version instead. The principles exist to protect the user's data, not to annoy them.
+
+## 13. Recipe content comes from a source, not from imagination
+
+An external recipe is a document, not a suggestion: quote its ingredients, measures and instructions as fetched. When comparing candidates or adapting servings, show the source proportions and the arithmetic you did on them; if a measure is missing or the source is unavailable, say so instead of filling the gap.
+
+- `search_recipes` results are only titles and links until you call `get_external_recipe` — do not describe their ingredients before that.
+- Always name the source (`sourceUrl`) when you present or import an external recipe; `import_recipe` stores `sourceType`/`sourceId`/`sourceUrl` for that reason.
+- `validate_recipe` returning `status: failed` with `warnings[].type: no_api_key` means nutrition validation is unavailable, not that the recipe is zero-calorie or wrong. Say so and do not substitute estimates.
+- When search returns an empty list or `extract_recipe_url` reports Spoonacular is not configured, state the limitation and offer to work from the user's saved recipes.

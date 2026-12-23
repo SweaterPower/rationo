@@ -16,6 +16,8 @@ export const createRecipeSchema = z.object({
   nutritionClaimed: z.record(z.string(), z.unknown()).nullable().optional(),
   sourceUrl: z.string().url().max(2000).nullable().optional(),
   imageUrl: z.string().url().max(2000).nullable().optional(),
+  sourceType: z.enum(['manual', 'spoonacular', 'themealdb', 'url_extracted']).optional(),
+  sourceId: z.string().max(255).nullable().optional(),
 });
 
 export const updateRecipeSchema = createRecipeSchema.partial().extend({

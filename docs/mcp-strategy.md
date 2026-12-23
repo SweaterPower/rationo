@@ -66,9 +66,10 @@ The MCP server is a thin adapter. It:
 
 ## 4. Tool catalog
 
-The catalog below is what `@rationo/mcp` actually advertises today: 14 tools over
-stdio, each a thin 1:1 mapping onto a real `/api/planner/*` route (paths are
-exactly what `packages/mcp/src/tools.ts` calls — no `/v1/` segment, no
+The catalog below is what `@rationo/mcp` actually advertises today: 20 tools over
+stdio. Planner tools are a thin 1:1 mapping onto real `/api/planner/*` routes;
+external discovery tools (R-8.3) wrap `/api/recipes/*` and `/api/validation/*`
+(paths are exactly what `packages/mcp/src/*.ts` calls — no `/v1/` segment, no
 `{id}:action` suffixes).
 
 Read (no confirmation):
@@ -81,12 +82,23 @@ Read (no confirmation):
 | `get_meal_plan` | `GET /api/planner/plans/{id}` |
 | `list_shopping_list` | `GET /api/planner/plans/{id}/shopping-list` |
 
+External discovery (read-only, no confirmation; R-8.3):
+
+| Tool | Maps to | Notes |
+|---|---|---|
+| `search_recipes` | `POST /api/recipes/search` | Normalized hits with `id`, `source`, `sourceId`, `sourceUrl`, title, image, cuisine. Spoonacular when the server has a key, TheMealDB fallback otherwise |
+| `get_external_recipe` | `GET /api/recipes/{themealdb-<id> \| spoonacular-<id>}` | Ingredients with measures and instructions; TheMealDB lookup works without any key |
+| `search_my_recipes` | `GET /api/planner/recipes` (filtered locally) | Case-insensitive substring match over the user's saved recipes; no REST search route exists yet |
+| `validate_recipe` | `POST /api/validation/validate-recipe` | Computed nutrition or an honest `status: failed` with `warnings[].type: no_api_key` |
+| `extract_recipe_url` | `POST /api/recipes/extract` | HTTPS only; requires Spoonacular on the server (`400 invalid_params` otherwise) |
+
 Write (accept `idempotencyKey`, and `version` → `If-Match` where the entity has
 a version):
 
 | Tool | Maps to | Notes |
 |---|---|---|
-| `create_recipe` | `POST /api/planner/recipes` | |
+| `create_recipe` | `POST /api/planner/recipes` | Accepts optional `sourceType` / `sourceId` for imported recipes |
+| `import_recipe` | `GET /api/recipes/{externalId}` → `POST /api/planner/recipes` | Creates a local recipe from an external detail record, preserving `sourceType`, `sourceId`, `sourceUrl` |
 | `update_recipe` | `PATCH /api/planner/recipes/{id}` | Requires `version` → `If-Match` |
 | `create_meal_plan` | `POST /api/planner/plans` | |
 | `add_meal_plan_item` | `POST /api/planner/plans/{id}/items` | 409 `details.reason: cell_occupied` when the cell is taken |
@@ -103,18 +115,21 @@ the preview in a `confirmation_required` error):
 | `regenerate_shopping_list` | `POST /api/planner/plans/{id}/shopping-list/regenerate` | Rebuilds the list from plan ingredients, keeps `checked` |
 
 Not built yet (listed so the gap is explicit, not implied): `restore_recipe`,
-`search_recipes` as a local full-text tool, `toggle_shopping_item`,
-`log_consumption`, `log_weight`, `list_inventory`, `update_inventory`,
-`bulk_create_recipes`. The REST surface does not have all of them either — see
-`docs/llm-agent-contract.md` §13 for the routes that exist.
+`toggle_shopping_item`, `log_consumption`, `log_weight`, `list_inventory`,
+`update_inventory`, `bulk_create_recipes`. The REST surface does not have all of
+them either — see `docs/llm-agent-contract.md` §13 for the routes that exist.
+`search_my_recipes` is a local filter in the MCP layer: the planner API has no
+full-text recipe search route yet.
 
 External (third-party MCP servers, separate processes):
 
 | Tool | Source | Purpose |
 |---|---|---|
 | `lookup_nutrition` | USDA FDC MCP | Calorie / macro lookup by ingredient name |
-| `search_external_recipes` | TheMealDB MCP | Tier 2 recipe source |
-| `extract_recipe_url` | Spoonacular MCP | Tier 3 URL extraction |
+
+The Rationo MCP server now exposes `search_recipes`, `get_external_recipe` and
+`extract_recipe_url` itself, so a separate TheMealDB/Spoonacular MCP process is
+optional rather than required for those tiers.
 
 External MCP servers are independent processes and independent packages. They hold their own keys and are listed by the agent client at startup. None of them ships with Rationo today.
 

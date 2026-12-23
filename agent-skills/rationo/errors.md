@@ -134,7 +134,21 @@ Two things to know anyway:
   the two transient codes at the bottom of §5 are retryable. Any other 4xx means the
   request is wrong; repeating it makes it worse.
 
-## 7. When something has already gone wrong
+## 7. External search, import and validation
+
+These tools talk to third-party sources and to the nutrition services, so "unavailable" is a normal answer, not a bug you should work around.
+
+| What you see | What it means | What you do |
+|---|---|---|
+| `search_recipes` returns `[]` | No matches, or the source failed and the API fell back to an empty list | Say no recipes were found/available; do not invent recipes or claim a source is down without evidence |
+| `get_external_recipe` → `not_found` (404) | The id is stale or the meal does not exist | Run `search_recipes` again for a fresh id; do not guess another id |
+| `extract_recipe_url` → `invalid_params` (400) with "Spoonacular API key not configured" | URL extraction needs a Spoonacular key the server does not have | Tell the user extraction is unavailable; offer search or manual entry |
+| `validate_recipe` → `status: "failed"` and `warnings[].type: "no_api_key"` | No USDA/Edamam key is configured on the server | Report that nutrition validation is unavailable; never estimate numbers yourself |
+| `validate_recipe` → `status: "partial"` / warnings | Some ingredients could not be matched | Show which warnings came back; treat unmatched items as unknown, not zero |
+
+Limits: recipe search 60/min, validation 30/min, planner 120/min (§3). `search_my_recipes` is a local filter over `list_recipes` — it can miss nothing that `list_recipes` contains, but it does not search external sources. Imported recipes keep `sourceType`/`sourceId`/`sourceUrl`; always show that source to the human.
+
+## 8. When something has already gone wrong
 
 - **Deleted a plan by mistake** → soft delete, restorable in the web UI for 30 days.
   Say so, and say the restore happens in the web UI, not in this conversation (there is

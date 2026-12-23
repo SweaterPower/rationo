@@ -37,17 +37,23 @@ const describeLive = LIVE ? describe : describe.skip;
 
 /** Names frozen by the catalog in `docs/mcp-strategy.md` §4 minus the unbuilt ones. */
 const READ_TOOLS = [
+  'extract_recipe_url',
+  'get_external_recipe',
   'get_meal_plan',
   'get_recipe',
   'list_meal_plans',
   'list_recipes',
   'list_shopping_list',
+  'search_my_recipes',
+  'search_recipes',
+  'validate_recipe',
 ];
 
 const WRITE_TOOLS = [
   'add_meal_plan_item',
   'create_meal_plan',
   'create_recipe',
+  'import_recipe',
   'update_meal_plan_item',
   'update_recipe',
 ];
@@ -129,6 +135,9 @@ describeLive('tool catalog against the live API (R-3.7)', () => {
   // Entities created by this run; soft-deleted again in `afterAll`.
   let recipeId: string;
   let secondRecipeId: string;
+  let importedRecipeId: string | undefined;
+  let externalId: string | undefined;
+  let externalDetail: any;
   let planId: string;
   let itemId: string;
 
@@ -155,7 +164,7 @@ describeLive('tool catalog against the live API (R-3.7)', () => {
     } catch {
       // plan was never created
     }
-    for (const id of [secondRecipeId, recipeId]) {
+    for (const id of [importedRecipeId, secondRecipeId, recipeId]) {
       if (!id) continue;
       try {
         const preview = await call('delete_recipe', { recipeId: id });
@@ -264,6 +273,84 @@ describeLive('tool catalog against the live API (R-3.7)', () => {
 
     expect(result.isError).toBe(true);
     expect(payload(result)).toMatchObject({ error: { code: 'not_found', status: 404 } });
+  });
+
+  it('search_recipes returns external hits with a sourceUrl (R-8.3)', async () => {
+    const result = await call('search_recipes', { query: 'chicken', maxResults: 3 });
+
+    expect(result.isError).toBeFalsy();
+    const results = payload(result);
+    expect(Array.isArray(results)).toBe(true);
+    expect(results.length).toBeGreaterThan(0);
+    const hit = results.find((row: { source: string }) => row.source === 'themealdb') ?? results[0];
+    expect(hit.id).toMatch(/^(themealdb|spoonacular)-.+$/);
+    expect(hit.sourceUrl).toEqual(expect.any(String));
+    expect(hit.sourceUrl).toMatch(/^https?:\/\//);
+    externalId = hit.id;
+  });
+
+  it('get_external_recipe returns ingredients with measures and instructions', async () => {
+    expect(externalId).toBeDefined();
+    const result = await call('get_external_recipe', { externalId: externalId! });
+
+    expect(result.isError).toBeFalsy();
+    externalDetail = payload(result);
+    expect(externalDetail.id).toBe(externalId);
+    expect(externalDetail.sourceUrl).toMatch(/^https?:\/\//);
+    expect(Array.isArray(externalDetail.ingredients)).toBe(true);
+    expect(externalDetail.ingredients.length).toBeGreaterThan(0);
+    expect(externalDetail.ingredients[0]).toMatchObject({
+      name: expect.any(String),
+      measure: expect.any(String),
+    });
+    expect(Array.isArray(externalDetail.instructions)).toBe(true);
+    expect(externalDetail.instructions.length).toBeGreaterThan(0);
+  });
+
+  it('import_recipe stores provenance fields on the local recipe', async () => {
+    expect(externalDetail).toBeDefined();
+    const result = await call('import_recipe', { externalId: externalId! });
+
+    expect(result.isError).toBeFalsy();
+    const created = payload(result);
+    importedRecipeId = created.id;
+    expect(created).toMatchObject({
+      title: externalDetail.title,
+      sourceType: externalDetail.source,
+      sourceId: externalDetail.sourceId,
+      sourceUrl: externalDetail.sourceUrl,
+    });
+    expect(created.ingredients.length).toBeGreaterThan(0);
+  });
+
+  it('search_my_recipes finds the imported recipe locally', async () => {
+    expect(importedRecipeId).toBeDefined();
+    const result = await call('search_my_recipes', {
+      query: String(externalDetail.title).split(/\s+/)[0],
+    });
+
+    expect(result.isError).toBeFalsy();
+    const ids = payload(result).map((row: { id: string }) => row.id);
+    expect(ids).toContain(importedRecipeId);
+  });
+
+  it('validate_recipe returns numbers or an honest no_api_key warning', async () => {
+    const result = await call('validate_recipe', {
+      recipeId: importedRecipeId ?? 'live-test',
+      ingredients: ['200 g rice', '150 g chicken breast'],
+      servings: 2,
+      claimedNutrition: { calories: 600, protein: 45, fat: 12, carbs: 70 },
+    });
+
+    expect(result.isError).toBeFalsy();
+    const data = payload(result);
+    if (data.status === 'failed') {
+      expect(data.warnings.map((warning: { type: string }) => warning.type)).toContain(
+        'no_api_key',
+      );
+    } else {
+      expect(data.nutrition.calories.actual).toEqual(expect.any(Number));
+    }
   });
 
   it('create_recipe replays the same Idempotency-Key instead of writing twice', async () => {

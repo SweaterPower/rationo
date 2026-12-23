@@ -54,7 +54,7 @@ Environment the server understands:
 |---|---|---|
 | `RATIONO_AGENT_TOKEN` | one of these two | bearer for every REST call |
 | `RATIONO_USER_ID` | one of these two | dev-only identity, ignored in production |
-| `RATIONO_API_URL` | no | API base URL, default `http://localhost:3001`. For an agent on another machine use `https://<domain>/api` — a bearer is refused over plain http to a remote host |
+| `RATIONO_API_URL` | no | API base URL, default `http://localhost:3001`. For an agent on another machine use `https://<domain>` (no `/api` suffix — the MCP server adds `/api/...` itself); a bearer is refused over plain http to a remote host |
 | `RATIONO_TIMEOUT_MS` | no | per-request timeout, default `10000` |
 
 If neither credential is set the server still starts and answers the handshake, but every tool call
@@ -82,7 +82,7 @@ Without `RATIONO_AGENT_TOKEN` exported in the shell that runs OpenClaw, the conf
 Check it before trusting it:
 
 ```bash
-openclaw mcp probe rationo     # → "rationo: 14 tools"
+openclaw mcp probe rationo     # → "rationo: 20 tools"
 openclaw mcp doctor            # → "rationo: ok"; a literal-token warning means the ${…} template is gone
 ```
 
@@ -156,7 +156,7 @@ Project file `.cursor/mcp.json`, or `~/.cursor/mcp.json` for every project — s
 }
 ```
 
-Reload the window, then check the MCP panel lists 14 `rationo` tools. For the playbook, add a rule
+Reload the window, then check the MCP panel lists 20 `rationo` tools. For the playbook, add a rule
 file (`.cursor/rules/rationo.mdc`) whose body is the content of `SKILL.md`, and tell the agent to
 follow `agent-skills/rationo/principles.md` for anything that changes data.
 

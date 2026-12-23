@@ -140,7 +140,13 @@ describe('Recipe Routes', () => {
     const body = (await res.json()) as any;
     expect(body.success).toBe(true);
     expect(body.data).toHaveLength(1);
-    expect(body.data[0]).toMatchObject({ source: 'themealdb', title: 'Teriyaki Chicken' });
+    expect(body.data[0]).toMatchObject({
+      id: 'themealdb-52772',
+      source: 'themealdb',
+      sourceId: '52772',
+      sourceUrl: 'https://example.com',
+      title: 'Teriyaki Chicken',
+    });
   });
 
   it('POST /api/recipes/search calls Spoonacular and returns results', async () => {
@@ -150,7 +156,14 @@ describe('Recipe Routes', () => {
       vi.fn().mockResolvedValue({
         ok: true,
         json: vi.fn().mockResolvedValue({
-          results: [{ id: 1, title: 'Pasta', image: 'img.jpg' }],
+          results: [
+            {
+              id: 1,
+              title: 'Pasta',
+              image: 'img.jpg',
+              sourceUrl: 'https://spoonacular.com/recipes/pasta-1',
+            },
+          ],
         }),
       }),
     );
@@ -168,7 +181,13 @@ describe('Recipe Routes', () => {
     const body = (await res.json()) as any;
     expect(body.success).toBe(true);
     expect(body.data).toHaveLength(1);
-    expect(body.data[0].title).toBe('Pasta');
+    expect(body.data[0]).toMatchObject({
+      id: 'spoonacular-1',
+      source: 'spoonacular',
+      sourceId: '1',
+      sourceUrl: 'https://spoonacular.com/recipes/pasta-1',
+      title: 'Pasta',
+    });
   });
 
   it('POST /api/recipes/search falls back to TheMealDB when Spoonacular fails', async () => {
@@ -220,6 +239,75 @@ describe('Recipe Routes', () => {
     const body = (await res.json()) as any;
     expect(body.success).toBe(true);
     expect(body.data.title).toBe('Pasta Detail');
+  });
+
+  it('GET /api/recipes/themealdb-:id returns normalized ingredients and instructions', async () => {
+    delete process.env.SPOONACULAR_API_KEY;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          meals: [
+            {
+              idMeal: '52772',
+              strMeal: 'Teriyaki Chicken',
+              strMealThumb: 'img.jpg',
+              strArea: 'Japanese',
+              strCategory: 'Chicken',
+              strSource: '',
+              strTags: 'Meat,Spicy',
+              strIngredient1: 'Chicken',
+              strMeasure1: '1 whole',
+              strIngredient2: 'Soy Sauce',
+              strMeasure2: '1/2 cup',
+              strIngredient3: '',
+              strMeasure3: '',
+              strInstructions: 'Step one.\r\nStep two.',
+            },
+          ],
+        }),
+      }),
+    );
+    const { default: recipeRoutes } = await import('../routes/recipes');
+    const app = new Hono();
+    app.route('/api/recipes', recipeRoutes);
+    const res = await app.request('/api/recipes/themealdb-52772', {
+      headers: { 'X-User-Id': 'user-1' },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.data).toMatchObject({
+      id: 'themealdb-52772',
+      source: 'themealdb',
+      sourceId: '52772',
+      sourceUrl: 'https://www.themealdb.com/meal/52772',
+      title: 'Teriyaki Chicken',
+      category: 'Chicken',
+      tags: ['Meat', 'Spicy'],
+      ingredients: [
+        { name: 'Chicken', measure: '1 whole' },
+        { name: 'Soy Sauce', measure: '1/2 cup' },
+      ],
+      instructions: ['Step one.', 'Step two.'],
+    });
+  });
+
+  it('GET /api/recipes/themealdb-:id returns 404 for an unknown meal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ meals: null }),
+      }),
+    );
+    const { default: recipeRoutes } = await import('../routes/recipes');
+    const app = new Hono();
+    app.route('/api/recipes', recipeRoutes);
+    const res = await app.request('/api/recipes/themealdb-999999', {
+      headers: { 'X-User-Id': 'user-1' },
+    });
+    expect(res.status).toBe(404);
   });
 
   it('GET /api/recipes/:id returns 404 when not found', async () => {

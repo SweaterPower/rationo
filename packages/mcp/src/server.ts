@@ -8,6 +8,7 @@ import {
   registerWriteTools,
   type WriteClient,
 } from './tools.js';
+import { registerDiscoveryTools } from './discovery-tools.js';
 import type { MutationOptions } from './tools.js';
 
 export interface CreateServerOptions {
@@ -93,6 +94,7 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
   registerReadTools(server, client);
   registerWriteTools(server, client);
   registerDestructiveTools(server, client);
+  registerDiscoveryTools(server, client);
 
   return server;
 }

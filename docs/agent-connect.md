@@ -20,9 +20,12 @@ On the server the API is on `127.0.0.1:3001`; from another machine the only
 supported address is the domain behind nginx:
 
 ```
-RATIONO_API_URL=https://<domain>/api
+RATIONO_API_URL=https://<domain>
 ```
 
+- **No `/api` suffix:** the MCP server appends `/api/...` to every path itself
+  (`/api/planner/*`, `/api/recipes/*`, `/api/validation/*`). Setting
+  `https://<domain>/api` makes it call `/api/api/...` and the API answers 404.
 - **https only.** The MCP server refuses to send `RATIONO_AGENT_TOKEN` over
   plain http to a non-local host (it would be sniffable on the network path);
   plain http is allowed only to `localhost`/`127.0.0.1` — the dev stack.
@@ -97,9 +100,9 @@ export RATIONO_AGENT_TOKEN="$(cat /tmp/rationo-agent-token)"   # or paste once, 
 openclaw mcp add rationo \
   --command node \
   --arg /path/to/rationo/packages/mcp/dist/index.js \
-  --env RATIONO_API_URL=https://<domain>/api \
+  --env RATIONO_API_URL=https://<domain> \
   --env 'RATIONO_AGENT_TOKEN=${RATIONO_AGENT_TOKEN}'
-openclaw mcp probe rationo     # expected: "rationo: 14 tools"
+openclaw mcp probe rationo     # expected: "rationo: 20 tools"
 ```
 
 **Claude Desktop / Cursor** — same shape as in INSTALL.md, with the remote
@@ -112,7 +115,7 @@ address:
       "command": "node",
       "args": ["/path/to/rationo/packages/mcp/dist/index.js"],
       "env": {
-        "RATIONO_API_URL": "https://<domain>/api",
+        "RATIONO_API_URL": "https://<domain>",
         "RATIONO_AGENT_TOKEN": "<token from step 2>"
       }
     }
@@ -145,7 +148,7 @@ Keep that file out of git (for Cursor: `.cursor/mcp.json`, already ignored).
 5. Optional, one command, checks all of the above including "the token is not
    in any answer": from the repo on the agent's machine (or the server)
    ```bash
-   RATIONO_LIVE_API_URL=https://<domain>/api \
+   RATIONO_LIVE_API_URL=https://<domain> \
    RATIONO_LIVE_AGENT_TOKEN="$(cat /tmp/rationo-agent-token)" \
    npm run test:live -w @rationo/mcp
    ```
@@ -157,6 +160,7 @@ Keep that file out of git (for Cursor: `.cursor/mcp.json`, already ignored).
 | 401 with no `Authorization` | normal — the API is reachable |
 | 401 with the token | wrong/expired token, or the token was minted with another `AUTH_SECRET` than the running API uses |
 | `refusing to send RATIONO_AGENT_TOKEN over plain http` | `RATIONO_API_URL` is `http://<domain>`; use `https://` |
+| 404 on every tool call | `RATIONO_API_URL` probably ends in `/api`; pass `https://<domain>` without it |
 | `network_error` / timeout | DNS, nginx or certificate — check `/api/health` with curl |
 | CORS error in a browser console | add the console's origin to `CORS_ORIGINS` and restart api |
 | `unauthorized` in a tool result | the token is missing in the client's env, or it was rotated |

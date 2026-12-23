@@ -91,6 +91,7 @@ describe('write tool catalog', () => {
       'create_recipe',
       'delete_meal_plan',
       'delete_recipe',
+      'import_recipe',
       'regenerate_shopping_list',
       'remove_meal_plan_item',
       'update_meal_plan_item',
@@ -105,7 +106,7 @@ describe('write tool catalog', () => {
     const { tools } = await client.listTools();
     const writes = tools.filter((tool) => tool.annotations?.readOnlyHint === false);
 
-    expect(writes).toHaveLength(9);
+    expect(writes).toHaveLength(10);
     for (const tool of writes) {
       const schema = tool.inputSchema as { properties?: Record<string, unknown> };
       expect(Object.keys(schema.properties ?? {}), tool.name).toContain('idempotencyKey');

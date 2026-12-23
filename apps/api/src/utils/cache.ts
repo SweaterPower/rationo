@@ -144,7 +144,9 @@ export function recipeSearchCacheKey(
   query: string,
   filters?: Record<string, string | undefined>,
 ): string {
-  const parts = [`recipe:search:${query.toLowerCase().replace(/\s+/g, '_')}`];
+  // v2: results are normalized ({id, source, sourceId, sourceUrl, ...}); old
+  // cached arrays keep their legacy shape and must not be served to agents.
+  const parts = [`recipe:search:v2:${query.toLowerCase().replace(/\s+/g, '_')}`];
   if (filters) {
     for (const [k, v] of Object.entries(filters)) {
       if (v) parts.push(`${k}=${v}`);

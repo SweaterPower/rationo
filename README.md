@@ -8,7 +8,8 @@ plan. Recipe search and nutrition validation use optional external APIs.
 
 There is no built-in LLM and no chat UI: an agent (OpenClaw, Claude Desktop,
 Cursor, …) drives Rationo over MCP instead. That layer exists: `packages/mcp/`
-ships `rationo-mcp`, a stdio MCP server with 14 tools mapped onto the REST API,
+ships `rationo-mcp`, a stdio MCP server with 20 tools mapped onto the REST API
+(planner CRUD plus external recipe search, import and nutrition validation),
 and `agent-skills/rationo/` is the playbook that teaches an agent to use them.
 See `docs/mcp-strategy.md` and `docs/llm-agent-contract.md` for the design.
 

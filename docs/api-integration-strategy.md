@@ -30,7 +30,7 @@ Rationo.
 | Missing configuration | Effect |
 |---|---|
 | No `SPOONACULAR_API_KEY` | Recipe search falls back to TheMealDB; URL extraction unavailable |
-| No `THEMEALDB_API_KEY` | Search returns an empty list instead of results |
+| No `THEMEALDB_API_KEY` | Not applicable — TheMealDB needs no key; the search fallback works without one |
 | No USDA/Edamam keys | Validation returns "no source" instead of numbers |
 | No Redis | Cache and batch validation unavailable; single validation still works |
 
@@ -129,7 +129,7 @@ Edamam charges monthly licensing per recipe. Use ETags to avoid re-analysis char
 | Endpoint | Purpose |
 |-------------------------|------------------------------|
 | /search.php?s={name} | Search by name |
-| /lookup.php?i={id} | Get full meal detail |
+| /lookup.php?i={id} | Get full meal detail (used by `GET /api/recipes/themealdb-<id>`) |
 | /random.php | Get random meal |
 | /filter.php?i={ingr} | Filter by ingredient |
 | /filter.php?c={cat} | Filter by category |

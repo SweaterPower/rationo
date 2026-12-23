@@ -38,7 +38,7 @@ const mealSlot = z.enum(['breakfast', 'lunch', 'dinner', 'snack_1', 'snack_2']);
  * `Idempotency-Key` header, never into the body, and the tool schema documents
  * that the agent should reuse one key per logical retry.
  */
-const idempotencyKey = z
+export const idempotencyKey = z
   .string()
   .uuid()
   .optional()
@@ -77,7 +77,7 @@ function textResult(payload: unknown) {
  * `isError: true`. The SDK leaves `isError` results alone, so the agent gets a
  * machine-readable code instead of an MCP protocol error.
  */
-async function runTool<T>(fn: () => Promise<T>) {
+export async function runTool<T>(fn: () => Promise<T>) {
   try {
     return textResult(await fn());
   } catch (error) {

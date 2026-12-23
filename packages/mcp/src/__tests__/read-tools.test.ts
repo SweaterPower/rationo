@@ -80,14 +80,19 @@ describe('createServer', () => {
     const { tools } = await client.listTools();
     const readTools = tools.filter((tool) => tool.annotations?.readOnlyHint === true);
     expect(readTools.map((tool) => tool.name).sort()).toEqual([
+      'extract_recipe_url',
+      'get_external_recipe',
       'get_meal_plan',
       'get_recipe',
       'list_meal_plans',
       'list_recipes',
       'list_shopping_list',
+      'search_my_recipes',
+      'search_recipes',
+      'validate_recipe',
     ]);
-    // The full catalogue: reads, R-3.4 writes and R-3.6 destructive tools.
-    expect(tools).toHaveLength(14);
+    // The full catalogue: reads, R-3.4 writes, R-3.6 destructive and R-8.3 discovery tools.
+    expect(tools).toHaveLength(20);
   });
 });
 

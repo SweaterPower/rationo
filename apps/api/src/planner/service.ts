@@ -57,6 +57,8 @@ export interface RecipeInput {
   nutritionClaimed?: Record<string, unknown> | null;
   sourceUrl?: string | null;
   imageUrl?: string | null;
+  sourceType?: 'manual' | 'spoonacular' | 'themealdb' | 'url_extracted';
+  sourceId?: string | null;
 }
 
 export interface PlanItemInput {
@@ -122,7 +124,8 @@ export class PlannerService {
       .values({
         userId,
         title: input.title.trim(),
-        sourceType: 'manual',
+        sourceType: input.sourceType ?? 'manual',
+        sourceId: input.sourceId ?? null,
         sourceUrl: input.sourceUrl ?? null,
         imageUrl: input.imageUrl ?? null,
         servings: input.servings ?? null,
@@ -159,6 +162,8 @@ export class PlannerService {
     if (input.nutritionClaimed !== undefined) patch.nutritionClaimed = input.nutritionClaimed;
     if (input.sourceUrl !== undefined) patch.sourceUrl = input.sourceUrl;
     if (input.imageUrl !== undefined) patch.imageUrl = input.imageUrl;
+    if (input.sourceType !== undefined) patch.sourceType = input.sourceType;
+    if (input.sourceId !== undefined) patch.sourceId = input.sourceId;
 
     if (Object.keys(patch).length === 0) return existing;
 

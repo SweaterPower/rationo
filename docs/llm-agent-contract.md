@@ -283,6 +283,7 @@ The agent MUST NOT retry 4xx errors except 429. 4xx means "your request is wrong
 - New optional fields may be added without a version bump.
 - Removing or renaming a field, changing a field's type, or changing a status code requires a new version segment (`/v2/`). The old version keeps working for at least 6 months.
 - MCP tools mirror the REST routes 1:1. If a REST route deprecates, the MCP tool deprecates on the same schedule.
+- R-8.3 discovery tools wrap `/api/recipes/search`, `/api/recipes/{id}` (including the prefixed `themealdb-<id>` / `spoonacular-<id>` lookups), `/api/recipes/extract` and `/api/validation/validate-recipe`. External recipe payloads are normalized to `{id, source, sourceId, sourceUrl, title, imageUrl, cuisine, ingredients[], instructions[]}`; `search_my_recipes` filters `GET /api/planner/recipes` locally because no REST full-text search route exists. `create_recipe` accepts optional `sourceType`/`sourceId` so imports keep provenance.
 
 ## 14. What this document is NOT
 

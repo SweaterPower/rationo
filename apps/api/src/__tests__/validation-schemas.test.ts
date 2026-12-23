@@ -53,6 +53,20 @@ describe('validation schemas', () => {
     }
   });
 
+  it('createRecipeSchema accepts import source fields and rejects unknown source types', async () => {
+    const { createRecipeSchema } = await import('../planner/validation');
+    const accepted = createRecipeSchema.safeParse({
+      title: 'Teriyaki Chicken',
+      sourceType: 'themealdb',
+      sourceId: '52772',
+      sourceUrl: 'https://www.themealdb.com/meal/52772',
+    });
+    expect(accepted.success).toBe(true);
+
+    const rejected = createRecipeSchema.safeParse({ title: 'X', sourceType: 'scraped' });
+    expect(rejected.success).toBe(false);
+  });
+
   it('validateRecipeSchema validates full recipe validation request', async () => {
     const { validateRecipeSchema } = await import('../types/validation');
     const result = validateRecipeSchema.safeParse({
