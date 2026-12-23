@@ -57,6 +57,11 @@ services:
       retries: 5
       start_period: 20s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
   # ── Redis (cache + validation queue) ─────────────────────────────────
   redis:
@@ -74,6 +79,11 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
   # ── API (Hono.js, compiled) ───────────────────────────────────────────
   api:
@@ -120,6 +130,11 @@ services:
     # being unusable.
     entrypoint: ['sh', '/app/docker/api-entrypoint.sh']
     command: ['node', 'apps/api/dist/index.js']
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
     healthcheck:
       # Not just /api/health: that endpoint does not touch Postgres, so it stays
       # green on a stack whose migrations never applied. This reads one row from
@@ -159,6 +174,11 @@ services:
       retries: 5
       start_period: 20s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
 volumes:
   pgdata:

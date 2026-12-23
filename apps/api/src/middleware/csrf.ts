@@ -1,6 +1,6 @@
 import { createMiddleware } from 'hono/factory';
 import { HTTPException } from 'hono/http-exception';
-import { logger } from './logger.js';
+import { requestLogger } from './request-context.js';
 import { CSRF_COOKIE, readCookie } from '../services/session.js';
 
 /**
@@ -105,7 +105,10 @@ export function csrfVerdict(
       : 'X-CSRF-Token does not match the CSRF cookie';
 
   if (mode === 'warn') {
-    logger.warn({ path: c.req.path, method: c.req.method, reason }, 'CSRF check would block');
+    requestLogger(c).warn(
+      { path: c.req.path, method: c.req.method, reason },
+      'CSRF check would block',
+    );
     return null;
   }
   return reason;
@@ -116,7 +119,10 @@ export const csrfProtection = createMiddleware(async (c, next) => {
     cookies: { read: readCookie },
   });
   if (verdict) {
-    logger.warn({ path: c.req.path, method: c.req.method, reason: verdict }, 'CSRF check failed');
+    requestLogger(c).warn(
+      { path: c.req.path, method: c.req.method, reason: verdict },
+      'CSRF check failed',
+    );
     throw new HTTPException(403, { message: 'CSRF token missing or invalid' });
   }
   await next();

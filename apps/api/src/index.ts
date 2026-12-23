@@ -30,6 +30,11 @@ const app = new Hono();
 // flags — reads those headers, so the filter has to run before them.
 app.use('*', trustProxy());
 
+// Request ids and per-request logger first: every response (including CORS
+// preflight and error responses) gets X-Request-Id and every log line can be
+// tied to it.
+app.use('*', pinoLogger);
+
 // Global middleware.
 //
 // CORS is an explicit allow-list (R-7.4): only origins named in `CORS_ORIGINS`
@@ -45,7 +50,6 @@ app.use('*', trustProxy());
 // Response never reaches the next handler).
 app.use('*', securityHeaders());
 app.use('*', corsAllowlist());
-app.use('*', pinoLogger);
 
 // Body size limit: 100KB max for request bodies
 app.use('*', async (c, next) => {

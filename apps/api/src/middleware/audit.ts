@@ -8,7 +8,7 @@ import {
   mealPlanItems,
   shoppingListItems,
 } from '@rationo/database';
-import { logger } from './logger.js';
+import { requestLogger } from './request-context.js';
 
 /**
  * Audit trail — one `entity_changes` row per planner mutation
@@ -240,6 +240,7 @@ export async function writeAudit(record: AuditRecord): Promise<void> {
  */
 export function auditTrail() {
   return createMiddleware<{ Variables: { userId: string; actor?: string } }>(async (c, next) => {
+    const log = requestLogger(c);
     const route = matchMutation(c.req.method, c.req.path);
     if (!route) {
       await next();
@@ -255,7 +256,7 @@ export function auditTrail() {
       try {
         before = await loadSnapshot(route, userId, pathEntityId);
       } catch (err) {
-        logger.warn({ err, path: c.req.path }, 'Audit trail: before-snapshot failed');
+        log.warn({ err, path: c.req.path }, 'Audit trail: before-snapshot failed');
       }
     }
 
@@ -267,7 +268,7 @@ export function auditTrail() {
       const data = route.action === 'delete' ? null : await responseData(c.res);
       const entityId = pathEntityId ?? (data?.id as string | undefined);
       if (!entityId) {
-        logger.warn({ path: c.req.path }, 'Audit trail: no entity id, row skipped');
+        log.warn({ path: c.req.path }, 'Audit trail: no entity id, row skipped');
         return;
       }
       await writeAudit({
@@ -282,7 +283,7 @@ export function auditTrail() {
     } catch (err) {
       // Best-effort: the mutation already succeeded and must not fail because
       // the audit insert did.
-      logger.warn({ err, path: c.req.path }, 'Audit trail write failed');
+      log.warn({ err, path: c.req.path }, 'Audit trail write failed');
     }
   });
 }

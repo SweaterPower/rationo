@@ -123,6 +123,33 @@ The services have `restart: unless-stopped`, so after a reboot of the machine
 they come back by themselves as long as Docker starts at boot (`sudo systemctl
 enable docker`).
 
+## Debugging during testing
+
+Every API response carries an `X-Request-Id` header. When a click in the UI
+fails, open the browser's Network tab, copy the header value from the failed
+request and grep the API logs for it — the matching `request completed` line
+and any error, audit or CSRF warning for that request carry the same id.
+
+```bash
+# self-hosted stack ($COMPOSE is the shortcut from the table above)
+$COMPOSE logs -f --tail 100 api
+$COMPOSE logs -f --tail 100 web
+$COMPOSE logs --tail 500 api | grep '<request-id>'
+
+# dev stack
+docker compose -f docker/docker-compose.yml logs -f --tail 100 api
+```
+
+The completion line includes `method`, `path`, `status`, `durationMs` and,
+when the request was authenticated, `userId` and `actor`. A failed request
+also logs the error message (with stack locally, and in production when
+`LOG_LEVEL=debug`). No tokens, cookies, passwords or request bodies are logged.
+
+To see debug-level detail, set `LOG_LEVEL=debug` in `docker/.env.selfhost`
+(or prefix the dev command) and restart the api with `$COMPOSE restart api`;
+put it back to `info` afterwards. Container logs are rotated automatically:
+every service uses the `json-file` driver limited to three 10 MB files.
+
 ## Update
 
 Your data is in named volumes, not in the checkout, so updating is: get the new

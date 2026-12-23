@@ -1,6 +1,6 @@
 import type { ErrorHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { logger } from './logger.js';
+import { requestIdOf, requestLogContext, requestLogger } from './request-context.js';
 
 /**
  * Central error mapping (R-7.5).
@@ -15,6 +15,20 @@ import { logger } from './logger.js';
  */
 export const errorHandler: ErrorHandler = (err, c) => {
   const isProduction = process.env.NODE_ENV === 'production';
+  const log = requestLogger(c);
+  const context = requestLogContext(c);
+  // A thrown handler never reaches pinoLogger's completion line; keep the
+  // correlation header on the error response so a user can still quote it.
+  const requestId = requestIdOf(c);
+  if (requestId) c.header('X-Request-Id', requestId);
+  // Stack traces are useful locally and when a tester asked for debug logs;
+  // production at info only logs the message (R-7.5 keeps internals private).
+  const includeStack = !isProduction || (process.env.LOG_LEVEL ?? '').toLowerCase() === 'debug';
+  const errorFields = (message: string) => ({
+    ...context,
+    message,
+    ...(includeStack ? { err } : {}),
+  });
 
   if (err instanceof HTTPException) {
     // An exception may carry a fully-formed response (e.g. the version-conflict
@@ -27,7 +41,7 @@ export const errorHandler: ErrorHandler = (err, c) => {
     // still carry internals in its message: expose the message only when it
     // is a 4xx or when not in production.
     if (res.status >= 500 && isProduction) {
-      logger.error({ err, message: err.message, status: res.status }, 'HTTP error (internal)');
+      log.error({ ...errorFields(err.message), status: res.status }, 'HTTP error (internal)');
       return c.json({ success: false, error: 'Internal server error' }, err.status);
     }
     // Every API error is JSON, whatever content-type the exception carries
@@ -36,7 +50,7 @@ export const errorHandler: ErrorHandler = (err, c) => {
     return c.json({ success: false, error: err.message }, err.status);
   }
 
-  logger.error({ err, message: err.message }, 'Unhandled server error');
+  log.error(errorFields(err.message), 'Unhandled server error');
 
   return c.json({ success: false, error: 'Internal server error' }, 500);
 };

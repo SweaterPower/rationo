@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { searchRecipesSchema, extractUrlSchema } from '../types/validation.js';
 import { HTTPException } from 'hono/http-exception';
-import { logger } from '../middleware/logger.js';
+import { requestLogger } from '../middleware/request-context.js';
 import { cacheGet, cacheSet, recipeSearchCacheKey, RECIPE_TTL } from '../utils/cache.js';
 
 const router = new Hono<{ Variables: { userId: string } }>();
@@ -45,7 +45,7 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
       await cacheSet(cacheKey, meals, RECIPE_TTL);
       return c.json({ success: true, data: meals });
     } catch (err: any) {
-      logger.error({ err, message: err.message }, 'TheMealDB search failed');
+      requestLogger(c).error({ err, message: err.message }, 'TheMealDB search failed');
       return c.json({ success: true, data: [] });
     }
   }
@@ -75,7 +75,7 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
     await cacheSet(cacheKey, results, RECIPE_TTL);
     return c.json({ success: true, data: results });
   } catch (err: any) {
-    logger.error({ err, message: err.message }, 'Spoonacular search failed');
+    requestLogger(c).error({ err, message: err.message }, 'Spoonacular search failed');
 
     // Fallback: try TheMealDB
     try {
@@ -83,7 +83,7 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
       await cacheSet(cacheKey, meals, RECIPE_TTL);
       return c.json({ success: true, data: meals });
     } catch (fallbackErr: any) {
-      logger.error({ err: fallbackErr }, 'TheMealDB fallback also failed');
+      requestLogger(c).error({ err: fallbackErr }, 'TheMealDB fallback also failed');
       return c.json({ success: true, data: [] });
     }
   }
@@ -131,7 +131,7 @@ router.post('/extract', zValidator('json', extractUrlSchema), async (c) => {
     const data = (await res.json()) as any;
     return c.json({ success: true, data });
   } catch (err: any) {
-    logger.error({ err }, 'Recipe URL extraction failed');
+    requestLogger(c).error({ err }, 'Recipe URL extraction failed');
     // The upstream message can quote an internal URL or a raw fetch error —
     // only development sees it (R-7.5).
     const detail = process.env.NODE_ENV === 'production' ? 'Upstream error' : err.message;

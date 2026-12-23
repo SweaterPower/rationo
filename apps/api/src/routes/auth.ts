@@ -5,7 +5,7 @@ import { setCookie } from 'hono/cookie';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { AuthService } from '../services/auth.js';
-import { logger } from '../middleware/logger.js';
+import { requestLogger } from '../middleware/request-context.js';
 import { isUntrustedPeer } from '../middleware/trust-proxy.js';
 import {
   clientIp,
@@ -143,9 +143,10 @@ function isSecureRequest(c: Context): boolean {
  * (never the hash). On failure: 401 with a generic message.
  */
 router.post('/login', zValidator('json', loginSchema), async (c) => {
+  const log = requestLogger(c);
   const secret = sessionSecret();
   if (!secret) {
-    logger.error('AUTH_SECRET missing — refusing password login');
+    log.error('AUTH_SECRET missing — refusing password login');
     return c.json({ success: false, error: 'Authentication is not configured' }, 503);
   }
 
@@ -164,7 +165,7 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
     )) {
       c.header(name, value);
     }
-    logger.warn(
+    log.warn(
       {
         email: email.trim().toLowerCase(),
         locked: gate.locked,
@@ -187,7 +188,7 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
   const user = await authService.verifyLogin(email, password);
   if (!user) {
     const outcome = loginThrottle.recordFailure(throttleKey);
-    logger.warn(
+    log.warn(
       {
         ip,
         email: email.trim().toLowerCase(),
@@ -218,7 +219,7 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
   setCsrfCookie(c, csrfCookie(issueCsrfToken(), expiresAt, secure));
   // Login responses must never be cached by a proxy.
   c.header('Cache-Control', 'no-store');
-  logger.info({ userId: user.id }, 'Password login succeeded');
+  log.info({ userId: user.id }, 'Password login succeeded');
   return c.json({ success: true, data: { user } });
 });
 

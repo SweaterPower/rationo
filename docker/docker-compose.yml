@@ -31,6 +31,11 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
   # ── Redis ─────────────────────────────────────────────────────────────
   redis:
@@ -43,6 +48,11 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
   # ── App (utility container — one-off commands) ────────────────────────
   # Not started by `docker compose up` (uses profile "tools").
@@ -95,6 +105,11 @@ services:
     working_dir: /app/apps/api
     command: ['npx', 'tsx', 'watch', 'src/index.ts']
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
   # ── Web Server (Next.js 15) ───────────────────────────────────────────
   web:
@@ -123,6 +138,11 @@ services:
     working_dir: /app/apps/web
     command: ['npx', 'next', 'dev']
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
 volumes:
   pgdata:

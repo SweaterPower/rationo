@@ -2,6 +2,7 @@ import { createMiddleware } from 'hono/factory';
 import { HTTPException } from 'hono/http-exception';
 import { getRedis } from '../utils/cache.js';
 import { logger } from './logger.js';
+import { requestLogger } from './request-context.js';
 
 /**
  * Sliding-window rate limiter.
@@ -134,12 +135,13 @@ async function checkLimit(
   windowMs: number,
   max: number,
   now: number,
+  log: typeof logger = logger,
 ): Promise<LimitCheck> {
   if (forceInMemory()) return checkFallback(key, windowMs, max, now);
   try {
     return await checkRedis(key, windowMs, max, now);
   } catch (err) {
-    logger.warn(
+    log.warn(
       { err: err instanceof Error ? err.message : err },
       'Rate limiter: Redis unavailable, falling back to in-memory sliding window',
     );
@@ -153,7 +155,7 @@ export function rateLimit({ windowMs, max, keyPrefix = '' }: RateLimitOptions) {
     const key = `${keyPrefix}:${userId}`;
     const now = Date.now();
 
-    const { count, retryAfterMs } = await checkLimit(key, windowMs, max, now);
+    const { count, retryAfterMs } = await checkLimit(key, windowMs, max, now, requestLogger(c));
 
     const remaining = Math.max(0, max - count);
     c.header('X-RateLimit-Limit', String(max));

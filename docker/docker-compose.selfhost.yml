@@ -76,6 +76,11 @@ services:
       retries: 5
       start_period: 20s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
   # ── Redis (rate-limit windows + validation queue) ─────────────────────
   # `--appendonly yes`: a reboot must not silently drop queued jobs.
@@ -93,6 +98,11 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
   # ── API (Hono, compiled) ──────────────────────────────────────────────
   api:
@@ -139,6 +149,11 @@ services:
     init: true
     entrypoint: ['sh', '/app/docker/api-entrypoint.sh']
     command: ['node', 'apps/api/dist/index.js']
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
     healthcheck:
       # Reads a real table: "healthy" means the database answers, not that the
       # port is open. The base URL is this container's own published port;
@@ -186,6 +201,11 @@ services:
       retries: 5
       start_period: 20s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
 volumes:
   pgdata:

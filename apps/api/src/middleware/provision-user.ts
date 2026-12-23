@@ -1,6 +1,6 @@
 import { createMiddleware } from 'hono/factory';
 import { UserService } from '../services/index.js';
-import { logger } from './logger.js';
+import { requestLogger } from './request-context.js';
 
 const userService = new UserService();
 // In-process memo so we only hit the DB once per user id.
@@ -27,7 +27,7 @@ export const provisionUserMiddleware = createMiddleware<{ Variables: { userId: s
         ensured.add(userId);
       } catch (err: any) {
         // Don't break reads if provisioning fails — writes will surface the error.
-        logger.warn({ userId, error: err?.message }, 'Failed to auto-provision dev user');
+        requestLogger(c).warn({ userId, error: err?.message }, 'Failed to auto-provision dev user');
       }
     }
 

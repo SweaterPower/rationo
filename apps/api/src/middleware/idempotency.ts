@@ -1,6 +1,6 @@
 import { createMiddleware } from 'hono/factory';
 import { getRedis } from '../utils/cache.js';
-import { logger } from './logger.js';
+import { requestLogger } from './request-context.js';
 
 /**
  * Idempotency-Key support (contract §6).
@@ -34,6 +34,7 @@ function keyFor(userId: string, idempotencyKey: string): string {
 
 export function idempotency() {
   return createMiddleware<{ Variables: { userId: string } }>(async (c, next) => {
+    const log = requestLogger(c);
     const idempotencyKey = c.req.header('Idempotency-Key');
     // Only applies to mutating requests that opt in with a key.
     if (!idempotencyKey) return next();
@@ -76,7 +77,7 @@ export function idempotency() {
       lockHeld = true;
     } catch (err: any) {
       // Redis down or unexpected: never block the request, just log.
-      logger.warn({ err: err?.message }, 'Idempotency layer skipped');
+      log.warn({ err: err?.message }, 'Idempotency layer skipped');
       redis = undefined;
     }
 
@@ -97,7 +98,7 @@ export function idempotency() {
             await redis.set(cacheKey, JSON.stringify(cached), 'EX', TTL_SECONDS);
           }
         } catch (err: any) {
-          logger.warn({ err: err?.message }, 'Idempotency response not cached');
+          log.warn({ err: err?.message }, 'Idempotency response not cached');
         }
         try {
           await redis.del(lockKey);
