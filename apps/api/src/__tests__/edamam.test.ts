@@ -112,6 +112,75 @@ describe('Edamam nutrition client', () => {
     expect(result.nutrition.calories).toBe(350);
   });
 
+  it('aggregates per-ingredient parsed nutrients when totalNutrients is missing', async () => {
+    const mockResponse = {
+      uri: 'http://www.edamam.com/ontologies/edamam.owl#recipe_x',
+      yield: 1,
+      ingredients: [
+        {
+          text: '100 g chicken breast',
+          parsed: [
+            {
+              nutrients: {
+                ENERC_KCAL: { quantity: 120 },
+                PROCNT: { quantity: 22.5 },
+                FAT: { quantity: 2.62 },
+                CHOCDF: { quantity: 0 },
+                FIBTG: { quantity: 0 },
+                SUGAR: { quantity: 0 },
+                NA: { quantity: 45 },
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue(mockResponse),
+      }),
+    );
+
+    const { getEdamamNutrition } = await import('../utils/edamam');
+    const result = await getEdamamNutrition(['100 g chicken breast'], 1);
+
+    expect(result.confidence).toBe('high');
+    expect(result.warning).toBeUndefined();
+    expect(result.nutrition.calories).toBe(120);
+    expect(result.nutrition.protein).toBe(22.5);
+    expect(result.nutrition.sodium).toBe(45);
+  });
+
+  it('returns an explicit warning and low confidence when response has no nutrition data', async () => {
+    const mockResponse = {
+      uri: 'http://www.edamam.com/ontologies/edamam.owl#recipe_x',
+      yield: 2,
+      dietLabels: [],
+      healthLabels: [],
+      cautions: [],
+      ingredients: [],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue(mockResponse),
+      }),
+    );
+
+    const { getEdamamNutrition } = await import('../utils/edamam');
+    const result = await getEdamamNutrition(['100 g chicken breast'], 2);
+
+    expect(result.confidence).toBe('low');
+    expect(result.nutrition.calories).toBe(0);
+    expect(result.warning?.type).toBe('edamam_incomplete_response');
+    expect(mockCacheSet).not.toHaveBeenCalled();
+  });
+
   it('caches results after successful fetch', async () => {
     const mockResponse = {
       totalNutrients: {

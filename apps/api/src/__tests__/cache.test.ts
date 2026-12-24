@@ -32,7 +32,7 @@ describe('cache utilities', () => {
   it('generates recipe nutrition cache keys', async () => {
     const { recipeNutritionCacheKey } = await import('../utils/cache');
     const key = recipeNutritionCacheKey('recipe_1');
-    expect(key).toBe('nutrition:recipe:recipe_1');
+    expect(key).toBe('nutrition:recipe:v2:recipe_1');
   });
 
   it('exports TTL constants', async () => {

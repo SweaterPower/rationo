@@ -42,6 +42,79 @@ export interface ValidationResponse {
   validatedAt: string;
 }
 
+interface UsdaNutrient {
+  nutrientId: number;
+  value?: number;
+}
+
+interface UsdaFood {
+  description?: string;
+  dataType?: string;
+  foodNutrients?: UsdaNutrient[];
+}
+
+// FDC energy ids: 1008 Energy (kcal), 2047 Atwater General Factors,
+// 2048 Atwater Specific Factors. Foundation foods often only have the latter.
+const USDA_ENERGY_IDS = [1008, 2047, 2048];
+
+// Prefer plain ingredients over processed/deli variants when the query itself
+// does not ask for a preparation method.
+const USDA_PREPARED_TERMS = [
+  'lunchmeat',
+  'deli',
+  'sliced',
+  'breaded',
+  'flavored',
+  'seasoned',
+  'canned',
+  'prepackaged',
+  'roll',
+  'fried',
+  'oven-roasted',
+  'rotisserie',
+  'restaurant',
+  'fast food',
+];
+
+function getUsdaEnergy(nutrients: UsdaNutrient[]): number {
+  for (const id of USDA_ENERGY_IDS) {
+    const value = nutrients.find((n) => n.nutrientId === id)?.value;
+    if (value != null && value > 0) return value;
+  }
+  return 0;
+}
+
+function pickBestUsdaFood(foods: UsdaFood[], query: string): UsdaFood | null {
+  const queryLower = query.toLowerCase();
+  const tokens = queryLower.split(/\s+/).filter(Boolean);
+  let best: UsdaFood | null = null;
+  let bestScore = -Infinity;
+
+  for (const food of foods) {
+    const nutrients = food.foodNutrients ?? [];
+    if (getUsdaEnergy(nutrients) <= 0) continue;
+
+    const description = (food.description ?? '').toLowerCase();
+    let score = 0;
+    if ([1003, 1004, 1005].every((id) => nutrients.some((n) => n.nutrientId === id))) {
+      score += 10;
+    }
+    for (const token of tokens) {
+      if (description.includes(token)) score += 2;
+    }
+    for (const term of USDA_PREPARED_TERMS) {
+      if (description.includes(term) && !queryLower.includes(term)) score -= 3;
+    }
+    if (food.dataType === 'Foundation') score += 0.5;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = food;
+    }
+  }
+  return best;
+}
+
 function buildResult(
   recipeId: string,
   actual: {
@@ -70,9 +143,19 @@ function buildResult(
     };
   }
 
+  const effectiveWarnings = [...warnings];
+  const zeroEnergy = actual.calories <= 0;
+  if (zeroEnergy && !effectiveWarnings.some((w) => w.type === 'missing_energy')) {
+    effectiveWarnings.push({
+      type: 'missing_energy',
+      message: 'Nutrition data has no energy (calories) value for this recipe',
+      severity: 'warning',
+    });
+  }
+
   return {
     recipeId,
-    status: actual.calories > 0 ? 'success' : 'failed',
+    status: zeroEnergy ? 'failed' : 'success',
     nutrition: {
       calories: {
         claimed: claimed.calories,
@@ -102,9 +185,9 @@ function buildResult(
       sugar: { actual: Math.round(actual.sugar), unit: 'g' },
       sodium: { actual: Math.round(actual.sodium), unit: 'mg' },
     },
-    warnings,
+    warnings: effectiveWarnings,
     source,
-    confidence,
+    confidence: zeroEnergy ? 'low' : confidence,
     validatedAt: new Date().toISOString(),
   };
 }
@@ -146,13 +229,23 @@ export class ValidationService {
     }
 
     // Fallback to Edamam
-    return this.tryEdamamFallback(
+    const fallback = await this.tryEdamamFallback(
       recipeId,
       ingredients,
       servings,
       claimedNutrition,
       recipeCacheKey,
     );
+    if (fallback.status === 'failed') {
+      return {
+        ...fallback,
+        warnings: [
+          ...result.warnings,
+          ...fallback.warnings.filter((w) => !result.warnings.some((u) => u.type === w.type)),
+        ],
+      };
+    }
+    return fallback;
   }
 
   private async validateWithUSDA(
@@ -173,6 +266,7 @@ export class ValidationService {
       sugar: number;
       sodium: number;
     }> = [];
+    let missingEnergyCount = 0;
 
     for (const parsed of parsedIngredients) {
       const searchQuery = normalizeForSearch(parsed);
@@ -188,18 +282,21 @@ export class ValidationService {
 
       try {
         const searchRes = await fetch(
-          `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${usdaKey}&query=${encodeURIComponent(searchQuery)}&pageSize=1&dataType=Foundation,SR Legacy`,
+          `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${usdaKey}&query=${encodeURIComponent(searchQuery)}&pageSize=10&dataType=Foundation,SR Legacy`,
           { signal: AbortSignal.timeout(10_000) },
         );
         if (!searchRes.ok) continue;
 
         const searchData = (await searchRes.json()) as {
-          foods?: Array<{
-            foodNutrients?: Array<{ nutrientId: number; value?: number }>;
-          }>;
+          foods?: UsdaFood[];
         };
-        const food = searchData.foods?.[0];
-        if (!food) continue;
+        const foods = searchData.foods ?? [];
+        if (foods.length === 0) continue;
+        const food = pickBestUsdaFood(foods, searchQuery);
+        if (!food) {
+          missingEnergyCount += 1;
+          continue;
+        }
 
         const nutrients = food.foodNutrients ?? [];
         const getNutrient = (id: number) => {
@@ -210,7 +307,7 @@ export class ValidationService {
         // USDA nutrient values are per 100 g. Convert the ingredient to grams,
         // then scale accordingly.
         const raw = {
-          calories: getNutrient(1008),
+          calories: getUsdaEnergy(nutrients),
           protein: getNutrient(1003),
           fat: getNutrient(1004),
           carbs: getNutrient(1005),
@@ -244,6 +341,14 @@ export class ValidationService {
 
     const coverage = nutritionResults.length / ingredients.length;
     const warnings: ValidationResponse['warnings'] = [];
+
+    if (missingEnergyCount > 0) {
+      warnings.push({
+        type: 'missing_energy',
+        message: `${missingEnergyCount} ingredient(s) had USDA search results without an energy value`,
+        severity: 'warning',
+      });
+    }
 
     if (coverage < 0.5) {
       warnings.push({
@@ -304,14 +409,16 @@ export class ValidationService {
   ): Promise<ValidationResponse> {
     try {
       const edamamResult = await getEdamamNutrition(ingredients, servings);
+      const warnings: ValidationResponse['warnings'] = edamamResult.warning
+        ? [{ ...edamamResult.warning }]
+        : [];
       const result = buildResult(
         recipeId,
-        edamamResult.confidence === 'low' && edamamResult.nutrition.calories === 0
-          ? null
-          : edamamResult.nutrition,
+        edamamResult.nutrition.calories === 0 ? null : edamamResult.nutrition,
         claimedNutrition,
         'edamam',
         edamamResult.confidence,
+        warnings,
       );
       await cacheSet(recipeCacheKey, result, NUTRITION_TTL);
       return result;

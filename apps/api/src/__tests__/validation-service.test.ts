@@ -88,6 +88,149 @@ describe('validation-service', () => {
     expect(result.source).toBe('usda');
   });
 
+  it('uses Atwater energy nutrient when 1008 is missing', async () => {
+    fetchResponseData = {
+      foods: [
+        {
+          description: 'Chicken, breast, boneless, skinless, raw',
+          dataType: 'Foundation',
+          foodNutrients: [
+            { nutrientId: 2047, value: 106 },
+            { nutrientId: 1003, value: 22.5 },
+            { nutrientId: 1004, value: 1.93 },
+            { nutrientId: 1005, value: 0 },
+            { nutrientId: 1079, value: 0 },
+            { nutrientId: 2000, value: 0 },
+            { nutrientId: 1093, value: 45 },
+          ],
+        },
+      ],
+    };
+
+    const { ValidationService } = await import('../services/validation-service');
+    const service = new ValidationService();
+
+    const result = await service.validateRecipe({
+      recipeId: 'recipe_atwater',
+      ingredients: ['1 cup chicken breast', '2 tbsp olive oil'],
+      servings: 2,
+      claimedNutrition: { calories: 106, protein: 23, fat: 2, carbs: 0 },
+    });
+
+    expect(result.status).toBe('success');
+    expect(result.source).toBe('usda');
+    expect(result.nutrition!.calories.actual).toBe(94);
+    expect(result.nutrition!.protein.actual).toBe(20);
+    expect(result.confidence).toBe('high');
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('pageSize=10'), expect.anything());
+  });
+
+  it('prefers a plain food over a processed candidate', async () => {
+    fetchResponseData = {
+      foods: [
+        {
+          description: 'Lunchmeat, chicken breast, sliced',
+          dataType: 'Foundation',
+          foodNutrients: [
+            { nutrientId: 2047, value: 100 },
+            { nutrientId: 1003, value: 16.4 },
+            { nutrientId: 1004, value: 3 },
+            { nutrientId: 1005, value: 2 },
+          ],
+        },
+        {
+          description: 'Chicken, breast, boneless, skinless, raw',
+          dataType: 'Foundation',
+          foodNutrients: [
+            { nutrientId: 2047, value: 106 },
+            { nutrientId: 1003, value: 22.5 },
+            { nutrientId: 1004, value: 1.93 },
+            { nutrientId: 1005, value: 0 },
+            { nutrientId: 1079, value: 0 },
+            { nutrientId: 2000, value: 0 },
+            { nutrientId: 1093, value: 45 },
+          ],
+        },
+      ],
+    };
+
+    const { ValidationService } = await import('../services/validation-service');
+    const service = new ValidationService();
+
+    const result = await service.validateRecipe({
+      recipeId: 'recipe_selection',
+      ingredients: ['1 cup chicken breast', '2 tbsp olive oil'],
+      servings: 2,
+      claimedNutrition: { calories: 106, protein: 23, fat: 2, carbs: 0 },
+    });
+
+    expect(result.status).toBe('success');
+    expect(result.nutrition!.calories.actual).toBe(94);
+    expect(result.nutrition!.protein.actual).toBe(20);
+  });
+
+  it('returns low confidence and a warning when USDA foods have no energy value', async () => {
+    fetchResponseData = {
+      foods: [
+        {
+          description: 'Chicken breast without energy',
+          dataType: 'Foundation',
+          foodNutrients: [
+            { nutrientId: 1003, value: 22.5 },
+            { nutrientId: 1004, value: 1.93 },
+            { nutrientId: 1005, value: 0 },
+          ],
+        },
+      ],
+    };
+    const edamam = await import('../utils/edamam');
+    vi.mocked(edamam.getEdamamNutrition).mockRejectedValueOnce(new Error('Edamam unavailable'));
+
+    const { ValidationService } = await import('../services/validation-service');
+    const service = new ValidationService();
+
+    const result = await service.validateRecipe({
+      recipeId: 'recipe_no_energy',
+      ingredients: ['1 cup chicken breast', '2 tbsp olive oil'],
+      servings: 2,
+      claimedNutrition: { calories: 500, protein: 30, fat: 15, carbs: 0 },
+    });
+
+    expect(result.status).toBe('failed');
+    expect(result.confidence).toBe('low');
+    expect(result.warnings.some((w) => w.type === 'missing_energy')).toBe(true);
+  });
+
+  it('propagates Edamam provider warnings instead of silent zero failure', async () => {
+    delete process.env.USDA_FDC_API_KEY;
+    const edamam = await import('../utils/edamam');
+    vi.mocked(edamam.getEdamamNutrition).mockResolvedValueOnce({
+      nutrition: { calories: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, sugar: 0, sodium: 0 },
+      source: 'edamam',
+      confidence: 'low',
+      warning: {
+        type: 'edamam_incomplete_response',
+        message: 'Edamam response did not include totalNutrients or usable calories',
+        severity: 'warning',
+      },
+    });
+
+    const { ValidationService } = await import('../services/validation-service');
+    const service = new ValidationService();
+
+    const result = await service.validateRecipe({
+      recipeId: 'recipe_edamam_warning',
+      ingredients: ['100 g chicken breast'],
+      servings: 1,
+      claimedNutrition: { calories: 120, protein: 22, fat: 2, carbs: 0 },
+    });
+
+    expect(result.status).toBe('failed');
+    expect(result.source).toBe('edamam');
+    expect(result.confidence).toBe('low');
+    expect(result.warnings.some((w) => w.type === 'edamam_incomplete_response')).toBe(true);
+  });
+
   it('returns failed status when no ingredients match', async () => {
     fetchResponseData = { foods: [] };
     // Make Edamam also fail so the fallback doesn't succeed

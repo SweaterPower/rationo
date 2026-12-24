@@ -165,12 +165,16 @@ export function recipeDetailCacheKey(source: string, id: string): string {
 /**
  * Build a cache key for nutrition lookups.
  */
+// Bump when nutrition lookup semantics change so stale zero/partial results
+// cached by older code are not reused.
+const NUTRITION_CACHE_VERSION = 'v2';
+
 export function nutritionCacheKey(ingredient: string): string {
-  return `nutrition:${ingredient.toLowerCase().replace(/\s+/g, '_')}`;
+  return `nutrition:${NUTRITION_CACHE_VERSION}:${ingredient.toLowerCase().replace(/\s+/g, '_')}`;
 }
 
 export function recipeNutritionCacheKey(recipeId: string): string {
-  return `nutrition:recipe:${recipeId}`;
+  return `nutrition:recipe:${NUTRITION_CACHE_VERSION}:${recipeId}`;
 }
 
 export { getRedis, DEFAULT_TTL, RECIPE_TTL, NUTRITION_TTL };
