@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
 import { peerAddress } from './trust-proxy.js';
+import { getRedis, isRedisReady } from '../utils/cache.js';
+import { logger } from './logger.js';
 
 /**
  * Login brute-force protection (backlog R-7.3).
@@ -118,17 +121,7 @@ export class LoginThrottle {
     this.prune(now);
     const state = this.states.get(key);
     if (!state) return { allowed: true, retryAfterSeconds: 0, locked: false };
-    if (state.failures < this.options.freeAttempts) {
-      return { allowed: true, retryAfterSeconds: 0, locked: false };
-    }
-    if (state.nextAttemptAt <= now) {
-      return { allowed: true, retryAfterSeconds: 0, locked: false };
-    }
-    return {
-      allowed: false,
-      retryAfterSeconds: Math.max(1, Math.ceil((state.nextAttemptAt - now) / 1000)),
-      locked: state.failures >= this.options.lockAfter,
-    };
+    return throttleDecision(state.failures, state.nextAttemptAt, now, this.options);
   }
 
   /**
@@ -139,22 +132,9 @@ export class LoginThrottle {
    */
   recordFailure(key: string, now: number = Date.now()): ThrottleDecision {
     const state = this.states.get(key) ?? { failures: 0, nextAttemptAt: 0 };
-    state.failures += 1;
-    const { freeAttempts, lockAfter, baseDelayMs, maxDelayMs, lockMs, maxLockMs } = this.options;
-    let delayMs = 0;
-    if (state.failures >= lockAfter) {
-      const lockLevel = state.failures - lockAfter;
-      delayMs = Math.min(lockMs * 2 ** lockLevel, maxLockMs);
-    } else if (state.failures >= freeAttempts) {
-      delayMs = Math.min(baseDelayMs * 2 ** (state.failures - freeAttempts), maxDelayMs);
-    }
-    state.nextAttemptAt = now + delayMs;
-    this.states.set(key, state);
-    return {
-      allowed: false,
-      retryAfterSeconds: delayMs > 0 ? Math.max(1, Math.ceil(delayMs / 1000)) : 0,
-      locked: state.failures >= lockAfter,
-    };
+    const next = nextFailureState(state.failures, now, this.options);
+    this.states.set(key, { failures: next.failures, nextAttemptAt: next.nextAttemptAt });
+    return next.decision;
   }
 
   /** A successful login clears the pair's history: the counter starts over. */
@@ -173,8 +153,135 @@ export class LoginThrottle {
   }
 }
 
-/** Process-wide instance used by the auth route. */
+/** Shared decision rule: is this pair allowed right now? */
+export function throttleDecision(
+  failures: number,
+  nextAttemptAt: number,
+  now: number,
+  options: Required<LoginThrottleOptions> = LOGIN_THROTTLE_DEFAULTS,
+): ThrottleDecision {
+  if (failures < options.freeAttempts) {
+    return { allowed: true, retryAfterSeconds: 0, locked: false };
+  }
+  if (nextAttemptAt <= now) {
+    return { allowed: true, retryAfterSeconds: 0, locked: false };
+  }
+  return {
+    allowed: false,
+    retryAfterSeconds: Math.max(1, Math.ceil((nextAttemptAt - now) / 1000)),
+    locked: failures >= options.lockAfter,
+  };
+}
+
+/** Shared failure math: new counter and pause/lock timestamp after a failure. */
+export function nextFailureState(
+  failures: number,
+  now: number,
+  options: Required<LoginThrottleOptions> = LOGIN_THROTTLE_DEFAULTS,
+): { failures: number; nextAttemptAt: number; decision: ThrottleDecision } {
+  const nextFailures = failures + 1;
+  const { freeAttempts, lockAfter, baseDelayMs, maxDelayMs, lockMs, maxLockMs } = options;
+  let delayMs = 0;
+  if (nextFailures >= lockAfter) {
+    const lockLevel = nextFailures - lockAfter;
+    delayMs = Math.min(lockMs * 2 ** lockLevel, maxLockMs);
+  } else if (nextFailures >= freeAttempts) {
+    delayMs = Math.min(baseDelayMs * 2 ** (nextFailures - freeAttempts), maxDelayMs);
+  }
+  return {
+    failures: nextFailures,
+    nextAttemptAt: now + delayMs,
+    decision: {
+      allowed: false,
+      retryAfterSeconds: delayMs > 0 ? Math.max(1, Math.ceil(delayMs / 1000)) : 0,
+      locked: nextFailures >= lockAfter,
+    },
+  };
+}
+
+/** Process-wide instance used by the auth route (in-memory fallback). */
 export const loginThrottle = new LoginThrottle();
+
+// ── Shared Redis store (R-9.9) ───────────────────────────────────────────
+// One state pair per hashed key, so neither IP nor email is stored in Redis.
+// Falls back to the in-process LoginThrottle when Redis is down or in tests.
+
+const REDIS_PREFIX = 'login:throttle:';
+const REDIS_TTL_MS = 2 * 24 * 60 * 60_000;
+
+function redisKeys(key: string): { failures: string; next: string } {
+  const digest = createHash('sha256').update(key).digest('hex');
+  return { failures: REDIS_PREFIX + digest + ':f', next: REDIS_PREFIX + digest + ':n' };
+}
+
+function useSharedStore(): boolean {
+  return process.env.NODE_ENV !== 'test' && isRedisReady();
+}
+
+function noteFallback(err: unknown): void {
+  logger.warn(
+    { err: err instanceof Error ? err.message : String(err) },
+    'Login throttle: Redis unavailable, falling back to in-memory store',
+  );
+}
+
+async function redisCheck(key: string, now: number): Promise<ThrottleDecision> {
+  const { failures, next } = redisKeys(key);
+  const [f, n] = await getRedis().mget(failures, next);
+  if (!f && !n) return { allowed: true, retryAfterSeconds: 0, locked: false };
+  return throttleDecision(Number(f ?? 0), Number(n ?? 0), now);
+}
+
+async function redisRecordFailure(key: string, now: number): Promise<ThrottleDecision> {
+  const { failures, next } = redisKeys(key);
+  const redis = getRedis();
+  const count = await redis.incr(failures);
+  const state = nextFailureState(count, now);
+  await redis.set(next, String(state.nextAttemptAt), 'PX', REDIS_TTL_MS);
+  await redis.pexpire(failures, REDIS_TTL_MS);
+  return state.decision;
+}
+
+/** Checks a pair; shared across instances when Redis is ready. */
+export async function checkLoginThrottle(
+  key: string,
+  now: number = Date.now(),
+): Promise<ThrottleDecision> {
+  if (!useSharedStore()) return loginThrottle.check(key, now);
+  try {
+    return await redisCheck(key, now);
+  } catch (err) {
+    noteFallback(err);
+    return loginThrottle.check(key, now);
+  }
+}
+
+/** Records a failed attempt; shared across instances when Redis is ready. */
+export async function recordLoginFailure(
+  key: string,
+  now: number = Date.now(),
+): Promise<ThrottleDecision> {
+  if (!useSharedStore()) return loginThrottle.recordFailure(key, now);
+  try {
+    return await redisRecordFailure(key, now);
+  } catch (err) {
+    noteFallback(err);
+    return loginThrottle.recordFailure(key, now);
+  }
+}
+
+/** Clears a pair after a successful login; shared across instances when Redis is ready. */
+export async function clearLoginThrottle(key: string): Promise<void> {
+  if (useSharedStore()) {
+    try {
+      const { failures, next } = redisKeys(key);
+      await getRedis().del(failures, next);
+    } catch (err) {
+      noteFallback(err);
+    }
+  }
+  loginThrottle.recordSuccess(key);
+}
 
 /** 429 response headers/body shared by the auth route. */
 export function throttleHeaders(

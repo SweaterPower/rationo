@@ -19,13 +19,14 @@ export const users = pgTable('users', {
   id: uuid('id').defaultRandom().primaryKey(),
   email: varchar('email', { length: 255 }).notNull().unique(),
   name: varchar('name', { length: 255 }),
-  clerkId: varchar('clerk_id', { length: 255 }).unique(),
   /**
    * scrypt password hash for the self-hosted login mode (R-7.2).
    * Null means "no password set" — such a user cannot log in by password.
    * Format: `scrypt$N$r$p$salt$hash` (see `apps/api/src/services/password.ts`).
    */
   passwordHash: text('password_hash'),
+  /** Bumped to revoke all outstanding browser sessions (R-9.9). */
+  sessionVersion: integer('session_version').default(0).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -171,29 +172,6 @@ export const shoppingListItems = pgTable(
     mealPlanIdIdx: index('idx_shopping_list_items_meal_plan_id').on(table.mealPlanId),
   }),
 );
-
-// ── Nutrition Cache ────────────────────────────────────────────────────────
-export const nutritionCache = pgTable('nutrition_cache', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  cacheKey: varchar('cache_key', { length: 255 }).notNull().unique(),
-  ingredientName: varchar('ingredient_name', { length: 255 }).notNull(),
-  quantity: numeric('quantity', { precision: 10, scale: 2 }),
-  unit: varchar('unit', { length: 50 }),
-  nutritionData: jsonb('nutrition_data'),
-  source: varchar('source', { length: 20 }),
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
-
-// ── Recipe Cache ───────────────────────────────────────────────────────────
-export const recipeCache = pgTable('recipe_cache', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  cacheKey: varchar('cache_key', { length: 255 }).notNull().unique(),
-  cacheType: varchar('cache_type', { length: 20 }).notNull(),
-  responseData: jsonb('response_data'),
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
 
 // ── Entity Changes (audit trail) ───────────────────────────────────────────
 // One row per planner mutation, written by an API middleware (not a DB

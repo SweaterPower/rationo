@@ -18,10 +18,13 @@ export function getDb(url?: string) {
   return connection;
 }
 
-export function closeDb() {
-  if (sqlClient) {
-    sqlClient.end();
-    sqlClient = null;
-  }
+export async function closeDb(): Promise<void> {
+  const current = sqlClient;
+  sqlClient = null;
   connection = null;
+  if (current) {
+    await current.end().catch(() => {
+      // Closing a pool that already errored must not throw during shutdown.
+    });
+  }
 }

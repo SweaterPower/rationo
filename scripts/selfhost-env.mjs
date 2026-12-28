@@ -74,13 +74,7 @@ const DEFAULTS = {
 // proxy would publish plain HTTP on the internet.
 export const TLS_MODES = ['external'];
 
-const OPTIONAL = [
-  'SPOONACULAR_API_KEY',
-  'THEMEALDB_API_KEY',
-  'USDA_FDC_API_KEY',
-  'EDAMAM_APP_ID',
-  'EDAMAM_APP_KEY',
-];
+const OPTIONAL = ['SPOONACULAR_API_KEY', 'USDA_FDC_API_KEY', 'EDAMAM_APP_ID', 'EDAMAM_APP_KEY'];
 
 // What docker/web-api-url-cli.mjs will decide at run time: '' means "same
 // origin", an absolute URL means the operator meant that exact address. The

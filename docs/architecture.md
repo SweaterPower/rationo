@@ -26,14 +26,14 @@
   │  └────────┬────────┘  └────────┬─────────┘  └───────────┬──────────────┘  │
   │           │                    │                        │                 │
   │  ┌────────▼────────┐  ┌───────▼──────────┐  ┌──────────▼───────────────┐  │
-  │  │ Meal Plan Read  │  │ User Profile     │  │  BullMQ validation queue │  │
+  │  │ User Profile    │  │ User Profile     │  │  BullMQ validation queue │  │
   │  │ Service         │  │ Service          │  └──────────────────────────┘  │
   │  └─────────────────┘  └──────────────────┘                                │
   └───────────────────────────────┬───────────────────────────────────────────┘
                                   │
                         ┌─────────▼──────────┐        ┌──────────────────┐
                         │   PostgreSQL       │        │  Spoonacular /   │
-                        │   (source of truth)│        │  TheMealDB /     │
+                        │   (source of truth)│        │  Spoonacular /   │
                         └────────────────────┘        │  USDA / Edamam   │
                                                       └──────────────────┘
 ```
@@ -56,8 +56,8 @@ Owns the write path for the whole app:
 
 ### 2.2 Recipe Search (`apps/api/src/routes/recipes.ts`)
 Handles recipe sourcing and caching:
-- Queries Spoonacular (primary) when `SPOONACULAR_API_KEY` is set
-- Falls back to TheMealDB (free, no key)
+- Queries Spoonacular when `SPOONACULAR_API_KEY` is set; without a key search answers an explicit 400
+- No secondary source (TheMealDB removed in R-8.4)
 - Extracts recipes from URLs via Spoonacular
 - Caches responses in Redis to reduce API calls
 
@@ -70,10 +70,11 @@ Validates recipes against real nutritional data:
 - Returns structured result with claimed vs actual comparison
 - Batch variant runs through BullMQ (`validation-queue.ts`); single validation runs inline
 
-### 2.4 Meal Plan Read Service (`apps/api/src/services/index.ts`)
-Read-side access used by `/api/meal-plans`:
-- List a user's live plans
+### 2.4 Meal Plan Read/Write Service (`apps/api/src/planner/service.ts`)
+Single plan API under `/api/planner` (the legacy `/api/meal-plans` read route was removed):
+- List plans (live and recently deleted)
 - Fetch a plan with its items and the recipes behind them
+- Create/update/delete/restore plans and their items
 
 ### 2.5 User Profile Service
 - CRUD for dietary preferences (restrictions, allergies, dislikes, cuisines, targets)
@@ -108,9 +109,7 @@ Recipe search request
   │
   └→ Spoonacular complexSearch (if key configured)
       ├─ Results OK -> return normalized results (cached 7 days)
-      └─ Failure/empty -> TheMealDB search.php
-          ├─ Results OK -> return results (cached)
-          └─ Failure -> return empty list (never invent a recipe)
+      └─ Failure -> explicit 502 error (never invent a recipe; TheMealDB removed)
 ```
 
 Rationo never fabricates a recipe. If no source has one, the answer is an empty
@@ -142,7 +141,6 @@ Input: {title, ingredients[], servings, claimedNutrition}
 | API | Service | Cost | Rate Limit | Primary Use | Required? |
 |-------------|-------------------|-----------------------|-------------------------|------------------------|-----------|
 | Spoonacular | Recipe Database | Paid (freemium) | 150 pts/day free | Tier 1 recipe search | No |
-| TheMealDB | Recipe Database | Free | ~100 req/day | Tier 2 recipe search | No |
 | USDA FDC | Nutrition | Free | 1,000 req/hr | Primary nutrition | No |
 | Edamam | Nutrition | Paid (freemium) | 5 req/min (free tier) | Fallback nutrition | No |
 | Web Scraper | Recipe Extract | Infrastructure cost | n/a | Last-resort extraction | No |
@@ -246,7 +244,10 @@ Status: **implemented** for recipes and meal plans.
 Status: **implemented** for plans (`POST /api/planner/plans/{id}/restore`, enforcing
 the 30-day recovery window);
 recipes and plan items are soft-deleted but have no restore route yet, so their
-MCP previews say so in `warning`. Hard delete after 30 days is still pending.
+MCP previews say so in `warning`. Rows older than 30 days are hard-deleted by the
+purge scheduler (`apps/api/src/services/purge.ts`, runs at startup and every 6h,
+`PURGE_INTERVAL_MS` overrides the interval); soft-deleted recipes are purged only
+when no live plan item references them.
 
 ### 9.4 Audit trail
 
@@ -281,10 +282,15 @@ Two auth methods on the same API surface, not interchangeable:
 
 | Method | Audience | Where the secret lives |
 |---|---|---|
-| Web session (cookie / Clerk token) | Browser UI | Clerk / Auth0 (planned) |
+| Web session (signed cookie from /api/auth/login) | Browser UI | `AUTH_SECRET`; password hash in `users` (R-7.2) |
 | Agent bearer (`Authorization: Bearer <jwt>`) | MCP clients, scripts | MCP server's environment (`RATIONO_AGENT_TOKEN`) |
 
 The dev shortcut `X-User-Id: <uuid>` is permitted only when `NODE_ENV !== 'production'`. The MCP server injects the bearer on every call; the agent never sees it.
+
+Session revocation (R-9.9): session cookies carry the user's `session_version`;
+logout and password changes bump that column, invalidating every existing
+cookie. Agent bearer tokens are stateless and stay valid until their expiry —
+rotate `AUTH_SECRET` or reissue the token to revoke one early.
 
 Full contract: `docs/llm-agent-contract.md` §2.
 
@@ -294,6 +300,6 @@ Full contract: `docs/llm-agent-contract.md` §2.
 
 Tracked here so they don't get lost.
 
-- **External MCP servers (USDA, TheMealDB, Spoonacular):** separate packages or one combined server? Lean: separate packages, one per source. Cleaner contracts, easier to disable a source.
+- **External MCP servers (USDA, Spoonacular):** separate packages or one combined server? Lean: separate packages, one per source. Cleaner contracts, easier to disable a source.
 - **Bulk preview UX:** for >10 items, do we show all of them in the preview or just a summary + first 5? TBD when implementing the web UI.
 - **Audit retention:** keep `entity_changes` forever, or prune after N months? Forever is fine at this scale; revisit if it ever bloats.

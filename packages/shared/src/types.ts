@@ -1,4 +1,4 @@
-export type SourceType = 'spoonacular' | 'themealdb' | 'url_extracted' | 'manual';
+export type SourceType = 'spoonacular' | 'url_extracted' | 'manual';
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack_1' | 'snack_2';
 export type ValidationSource = 'usda' | 'edamam';
 export type ConfidenceLevel = 'high' | 'medium' | 'low';

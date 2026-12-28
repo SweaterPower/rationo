@@ -16,6 +16,9 @@ export async function runMigration(url?: string) {
   const sql = postgres(connectionUrl, { max: 1 });
   const db = drizzle(sql);
 
-  await migrate(db, { migrationsFolder: resolve(__dirname, '../drizzle') });
-  await sql.end();
+  try {
+    await migrate(db, { migrationsFolder: resolve(__dirname, '../drizzle') });
+  } finally {
+    await sql.end();
+  }
 }

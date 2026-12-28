@@ -32,14 +32,14 @@ an opt-in extra for agents.
 ┌───────▼──────────────▼────────────────▼───────────────┐
 │                   API (Hono.js)                        │
 │  ┌─────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ │
-│  │ Planner │ │ Recipe   │ │Validation│ │ Meal     │ │
-│  │ Service │ │ Search   │ │ Pipeline │ │ Plan     │ │
+│  │ Planner │ │ Recipe   │ │Validation│ │ Profile  │ │
+│  │ Service │ │ Search   │ │ Pipeline │ │ Service  │ │
 │  └────┬────┘ └────┬─────┘ └─────┬────┘ └────┬─────┘ │
 └───────┼───────────┼─────────────┼───────────┼─────────┘
         │           │             │           │
         │     ┌─────▼──────┐  ┌───▼──────┐    │
         │     │ Spoonacular│  │ USDA /   │    │
-        │     │ /TheMealDB │  │ Edamam   │    │
+        │     │            │  │ Edamam   │    │
         │     └────────────┘  └──────────┘    │
         └──────────────► PostgreSQL ◄─────────┘
 ```
@@ -244,8 +244,7 @@ The app degrades gracefully if APIs are missing:
 
 | API | Purpose | Without it |
 |-----|---------|-----------|
-| Spoonacular | Recipe database search | Falls back to TheMealDB |
-| TheMealDB | Recipe database fallback | Search returns empty |
+| Spoonacular | Recipe database search | Search returns an explicit error |
 | USDA FDC | Nutrition validation primary | Falls back to Edamam |
 | Edamam | Nutrition validation fallback | Validation shows "no source" |
 | Redis | Caching + BullMQ queue | Cache disabled, sync validation only |
@@ -332,8 +331,8 @@ docker compose -f docker/docker-compose.yml run --rm app sh -c "cd packages/data
 
 ### Search returns no recipes
 
-`/api/recipes/search` needs `SPOONACULAR_API_KEY` for full search; without it the
-TheMealDB fallback handles plain name lookups only.
+`/api/recipes/search` needs `SPOONACULAR_API_KEY`; without it the endpoint answers
+with an explicit 400 error instead of an empty list.
 
 ### Validation shows "no source"
 

@@ -86,8 +86,8 @@ External discovery (read-only, no confirmation; R-8.3):
 
 | Tool | Maps to | Notes |
 |---|---|---|
-| `search_recipes` | `POST /api/recipes/search` | Normalized hits with `id`, `source`, `sourceId`, `sourceUrl`, title, image, cuisine. Spoonacular when the server has a key, TheMealDB fallback otherwise |
-| `get_external_recipe` | `GET /api/recipes/{themealdb-<id> \| spoonacular-<id>}` | Ingredients with measures and instructions; TheMealDB lookup works without any key |
+| `search_recipes` | `POST /api/recipes/search` | Normalized hits with `id`, `source`, `sourceId`, `sourceUrl`, title, image, cuisine. Spoonacular; the server must have a key configured |
+| `get_external_recipe` | `GET /api/recipes/{spoonacular-<id>}` | Ingredients with measures and instructions |
 | `search_my_recipes` | `GET /api/planner/recipes` (filtered locally) | Case-insensitive substring match over the user's saved recipes; no REST search route exists yet |
 | `validate_recipe` | `POST /api/validation/validate-recipe` | Computed nutrition or an honest `status: failed` with `warnings[].type: no_api_key` |
 | `extract_recipe_url` | `POST /api/recipes/extract` | HTTPS only; requires Spoonacular on the server (`400 invalid_params` otherwise) |
@@ -128,7 +128,7 @@ External (third-party MCP servers, separate processes):
 | `lookup_nutrition` | USDA FDC MCP | Calorie / macro lookup by ingredient name |
 
 The Rationo MCP server now exposes `search_recipes`, `get_external_recipe` and
-`extract_recipe_url` itself, so a separate TheMealDB/Spoonacular MCP process is
+`extract_recipe_url` itself, so a separate Spoonacular MCP process is
 optional rather than required for those tiers.
 
 External MCP servers are independent processes and independent packages. They hold their own keys and are listed by the agent client at startup. None of them ships with Rationo today.

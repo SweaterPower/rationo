@@ -137,7 +137,6 @@ services:
       TRUST_PROXY: 'loopback'
       # Optional third-party keys — empty means the feature degrades, not fails.
       SPOONACULAR_API_KEY: ${SPOONACULAR_API_KEY:-}
-      THEMEALDB_API_KEY: ${THEMEALDB_API_KEY:-}
       USDA_FDC_API_KEY: ${USDA_FDC_API_KEY:-}
       EDAMAM_APP_ID: ${EDAMAM_APP_ID:-}
       EDAMAM_APP_KEY: ${EDAMAM_APP_KEY:-}

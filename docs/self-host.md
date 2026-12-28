@@ -58,9 +58,8 @@ Rationo is up.
 ```
 
 Open that address — it redirects to the planner. There is no setup wizard and no
-API key prompt: without the optional third-party keys recipe search falls back
-to TheMealDB and nutrition validation is skipped, which is a smaller feature
-set, not an error.
+API key prompt: without the optional third-party keys recipe search returns an explicit error and
+nutrition validation is skipped, which is a smaller feature set, not an error.
 
 If it exits with an error, it says which step failed. When a container never
 becomes healthy, it also prints that container's last 40 log lines; when
@@ -84,7 +83,7 @@ hand with just the keys you care about — the script fills the two secrets):
 | `NEXT_PUBLIC_API_URL` | empty | the API address the *browser* uses; empty means "the same address you opened the app on", which is right behind nginx and on a LAN alike. Only set it if the API lives on a different host |
 | — | — | Postgres and Redis no longer publish any host port (R-7.1). Database host-port lines in an old file are simply ignored |
 | `LOG_LEVEL` | `info` | api log verbosity |
-| `SPOONACULAR_API_KEY`, `USDA_FDC_API_KEY`, `EDAMAM_APP_ID`, `EDAMAM_APP_KEY`, `THEMEALDB_API_KEY` | empty | optional search/nutrition providers |
+| `SPOONACULAR_API_KEY`, `USDA_FDC_API_KEY`, `EDAMAM_APP_ID`, `EDAMAM_APP_KEY` | empty | optional search/nutrition providers |
 
 `NEXT_PUBLIC_API_URL` is the one that trips people up: it is not read by the
 server, it is read by your browser. Leave it empty and the UI calls `/api` on
@@ -168,7 +167,9 @@ Step 3 is the same command as the first install, on purpose: it rebuilds both
 images from the new checkout and restarts whatever changed.
 
 **Why the backup comes first.** The api applies pending database migrations at
-startup. A schema change cannot be un-applied by `git checkout` of the old code
+startup (for example, the R-9.6 migration drops the unused `nutrition_cache`,
+`recipe_cache` tables and `users.clerk_id` column — data-loss-free for live
+features, but irreversible). A schema change cannot be un-applied by `git checkout` of the old code
 — the old build on the new schema is exactly the state where you need the dump
 from step 1. Take it every time, not only when you suspect trouble; it is one
 file and a few seconds.

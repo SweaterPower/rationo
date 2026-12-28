@@ -8,11 +8,14 @@ import { AuthService } from '../services/auth.js';
 import { requestLogger } from '../middleware/request-context.js';
 import { isUntrustedPeer } from '../middleware/trust-proxy.js';
 import {
+  checkLoginThrottle,
+  clearLoginThrottle,
   clientIp,
-  loginThrottle,
   loginThrottleKey,
+  recordLoginFailure,
   throttleHeaders,
 } from '../middleware/login-throttle.js';
+import { currentSessionVersion, revokeUserSessions } from '../services/auth.js';
 import {
   DEFAULT_SESSION_TTL_SECONDS,
   clearedCsrfCookie,
@@ -157,7 +160,7 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
   // unknown email is counted identically — the limiter never reveals which.
   const ip = clientIp(c);
   const throttleKey = loginThrottleKey(ip, email);
-  const gate = loginThrottle.check(throttleKey);
+  const gate = await checkLoginThrottle(throttleKey);
   if (!gate.allowed) {
     c.header('Cache-Control', 'no-store');
     for (const [name, value] of Object.entries(
@@ -185,9 +188,9 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
     );
   }
 
-  const user = await authService.verifyLogin(email, password);
-  if (!user) {
-    const outcome = loginThrottle.recordFailure(throttleKey);
+  const verified = await authService.verifyLogin(email, password);
+  if (!verified) {
+    const outcome = await recordLoginFailure(throttleKey);
     log.warn(
       {
         ip,
@@ -208,10 +211,11 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
   }
 
   // A good password resets the pair's failure count and lock.
-  loginThrottle.recordSuccess(throttleKey);
+  await clearLoginThrottle(throttleKey);
 
+  const { user, sessionVersion } = verified;
   const expiresAt = Math.floor(Date.now() / 1000) + DEFAULT_SESSION_TTL_SECONDS;
-  const token = issueSessionToken({ userId: user.id, expiresAt }, secret);
+  const token = issueSessionToken({ userId: user.id, expiresAt, sessionVersion }, secret);
   const secure = isSecureRequest(c);
   setSessionCookie(c, sessionCookie(token, expiresAt, secure));
   // Rotate the CSRF token on every login so a token from an earlier session
@@ -227,7 +231,22 @@ router.post('/login', zValidator('json', loginSchema), async (c) => {
  * `POST /api/auth/logout` — clears the cookie. Idempotent: no session, no 401.
  * Always reports success so the UI can just navigate to /login.
  */
-router.post('/logout', (c) => {
+router.post('/logout', async (c) => {
+  const secret = sessionSecret();
+  const token = secret ? readCookie(c.req.header('Cookie'), SESSION_COOKIE) : null;
+  if (secret && token) {
+    const claims = verifySessionToken(token, secret);
+    if (claims) {
+      // Server-side revocation (R-9.9): a copied cookie stops working too.
+      // Best-effort: a DB hiccup must not make logout fail for the UI.
+      await revokeUserSessions(claims.userId).catch((err) =>
+        requestLogger(c).warn(
+          { err: err instanceof Error ? err.message : String(err) },
+          'Logout revocation failed',
+        ),
+      );
+    }
+  }
   const secure = isSecureRequest(c);
   setSessionCookie(c, clearedSessionCookie(secure));
   setCsrfCookie(c, clearedCsrfCookie(secure));
@@ -255,6 +274,13 @@ router.get('/session', async (c) => {
 
   const claims = verifySessionToken(token, secret);
   if (!claims) {
+    setSessionCookie(c, clearedSessionCookie(isSecureRequest(c)));
+    return c.json({ success: false, error: 'Session expired', expired: true }, 401);
+  }
+
+  const currentVersion = await currentSessionVersion(claims.userId);
+  if (currentVersion === null || claims.sessionVersion !== currentVersion) {
+    // User gone or session was revoked server-side (R-9.9).
     setSessionCookie(c, clearedSessionCookie(isSecureRequest(c)));
     return c.json({ success: false, error: 'Session expired', expired: true }, 401);
   }

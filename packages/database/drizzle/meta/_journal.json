@@ -71,6 +71,20 @@
       "when": 1797206472206,
       "tag": "0009_password_hash",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798454000000,
+      "tag": "0010_drop_dead_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798455000000,
+      "tag": "0011_session_version",
+      "breakpoints": true
     }
   ]
 }

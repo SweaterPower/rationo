@@ -5,10 +5,9 @@
  * recipes into (date, slot) cells, and gets a shopping list derived from the
  * plan. No external service is involved anywhere in this path.
  *
- * This module owns its own queries rather than going through
- * `MealPlanService` (which serves the read-only `/api/meal-plans` endpoints) so
- * the two can evolve independently. Both write to the same `meal_plans` /
- * `meal_plan_items` tables.
+ * This module owns the plan read/write queries for `/api/planner`; the legacy
+ * read-only `/api/meal-plans` route was removed (R-9.5) so there is one plan
+ * read/write path.
  */
 
 import { getDb, recipes, mealPlans, mealPlanItems, shoppingListItems } from '@rationo/database';
@@ -57,7 +56,7 @@ export interface RecipeInput {
   nutritionClaimed?: Record<string, unknown> | null;
   sourceUrl?: string | null;
   imageUrl?: string | null;
-  sourceType?: 'manual' | 'spoonacular' | 'themealdb' | 'url_extracted';
+  sourceType?: 'manual' | 'spoonacular' | 'url_extracted';
   sourceId?: string | null;
 }
 

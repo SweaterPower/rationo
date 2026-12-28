@@ -151,8 +151,8 @@ No entity is hard-deleted by user action. Every mutable table has:
   stay deleted.
 - Recipes and plan items are soft-deleted but have no restore route; their MCP
   previews say so in `warning`.
-- After 30 days, a nightly job hard-deletes soft-deleted rows (deferred to a later
-  milestone).
+- After 30 days, a scheduled purge (startup + every 6h) hard-deletes soft-deleted
+  rows; soft-deleted recipes are kept while a live plan item still references them.
 
 The web UI exposes a "Recently deleted" view (`/planner/deleted`) so the user can
 recover from agent mistakes; it lists deleted plans with the days left in the
@@ -196,7 +196,7 @@ Limits are **per user, per route group**, a sliding window of 60 seconds
 
 The groups are independent: burning the 30-call validation budget does not
 narrow the 120-call planner budget. Everything outside those three groups —
-`/api/profile/*`, `/api/meal-plans/*` — is **not** rate limited today.
+`/api/profile/*` — is **not** rate limited today.
 
 Every response from a limited group carries two headers:
 
@@ -278,12 +278,12 @@ The agent MUST NOT retry 4xx errors except 429. 4xx means "your request is wrong
 
 ## 13. Versioning & compatibility
 
-- API routes are mounted under `/api/` today: `/api/profile`, `/api/recipes`, `/api/validation`, `/api/meal-plans`, `/api/planner`. There is no `/v1/` segment — a version segment will be introduced when the contract first needs a breaking change; until then `/api/` is the current, stable surface.
-- The planner write surface lives under `/api/planner` (`/recipes`, `/plans`, `/plans/{planId}/items`, `/plans/{planId}/shopping-list`); `/api/meal-plans` is the read-side view used by the web UI.
+- API routes are mounted under `/api/` today: `/api/profile`, `/api/recipes`, `/api/validation`, `/api/planner`. There is no `/v1/` segment — a version segment will be introduced when the contract first needs a breaking change; until then `/api/` is the current, stable surface.
+- The planner write surface lives under `/api/planner` (`/recipes`, `/plans`, `/plans/{planId}/items`, `/plans/{planId}/shopping-list`); /api/planner is the only plan surface (legacy `/api/meal-plans` removed).
 - New optional fields may be added without a version bump.
 - Removing or renaming a field, changing a field's type, or changing a status code requires a new version segment (`/v2/`). The old version keeps working for at least 6 months.
 - MCP tools mirror the REST routes 1:1. If a REST route deprecates, the MCP tool deprecates on the same schedule.
-- R-8.3 discovery tools wrap `/api/recipes/search`, `/api/recipes/{id}` (including the prefixed `themealdb-<id>` / `spoonacular-<id>` lookups), `/api/recipes/extract` and `/api/validation/validate-recipe`. External recipe payloads are normalized to `{id, source, sourceId, sourceUrl, title, imageUrl, cuisine, ingredients[], instructions[]}`; `search_my_recipes` filters `GET /api/planner/recipes` locally because no REST full-text search route exists. `create_recipe` accepts optional `sourceType`/`sourceId` so imports keep provenance.
+- R-8.3 discovery tools wrap `/api/recipes/search`, `/api/recipes/{id}` (including prefixed `spoonacular-<id>` lookups), `/api/recipes/extract` and `/api/validation/validate-recipe`. External recipe payloads are normalized to `{id, source, sourceId, sourceUrl, title, imageUrl, cuisine, ingredients[], instructions[]}`; `search_my_recipes` filters `GET /api/planner/recipes` locally because no REST full-text search route exists. `create_recipe` accepts optional `sourceType`/`sourceId` so imports keep provenance.
 
 ## 14. What this document is NOT
 

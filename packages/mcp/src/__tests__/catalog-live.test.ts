@@ -282,8 +282,9 @@ describeLive('tool catalog against the live API (R-3.7)', () => {
     const results = payload(result);
     expect(Array.isArray(results)).toBe(true);
     expect(results.length).toBeGreaterThan(0);
-    const hit = results.find((row: { source: string }) => row.source === 'themealdb') ?? results[0];
-    expect(hit.id).toMatch(/^(themealdb|spoonacular)-.+$/);
+    const hit =
+      results.find((row: { source: string }) => row.source === 'spoonacular') ?? results[0];
+    expect(hit.id).toMatch(/^(spoonacular|spoonacular)-.+$/);
     expect(hit.sourceUrl).toEqual(expect.any(String));
     expect(hit.sourceUrl).toMatch(/^https?:\/\//);
     externalId = hit.id;

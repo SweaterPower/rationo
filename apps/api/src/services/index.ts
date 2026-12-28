@@ -1,6 +1,6 @@
 import { getDb } from '@rationo/database';
-import { userProfiles, mealPlans, mealPlanItems, users } from '@rationo/database';
-import { eq, desc, and, isNull } from 'drizzle-orm';
+import { userProfiles, users } from '@rationo/database';
+import { eq } from 'drizzle-orm';
 import type { UserProfile } from '@rationo/shared';
 
 export class UserService {
@@ -47,39 +47,5 @@ export class UserProfileService {
       .where(eq(userProfiles.userId, userId))
       .returning();
     return profile;
-  }
-}
-
-export class MealPlanService {
-  async getMealPlan(planId: string) {
-    const db = getDb();
-    const [plan] = await db
-      .select()
-      .from(mealPlans)
-      .where(and(eq(mealPlans.id, planId), isNull(mealPlans.deletedAt)));
-    return plan ?? null;
-  }
-
-  async getMealPlanWithItems(planId: string) {
-    const db = getDb();
-    const plan = await this.getMealPlan(planId);
-    if (!plan) return null;
-
-    const items = await db
-      .select()
-      .from(mealPlanItems)
-      .where(and(eq(mealPlanItems.mealPlanId, planId), isNull(mealPlanItems.deletedAt)))
-      .orderBy(mealPlanItems.date, mealPlanItems.mealSlot);
-
-    return { ...plan, items };
-  }
-
-  async listMealPlans(userId: string) {
-    const db = getDb();
-    return db
-      .select()
-      .from(mealPlans)
-      .where(and(eq(mealPlans.userId, userId), isNull(mealPlans.deletedAt)))
-      .orderBy(desc(mealPlans.createdAt));
   }
 }

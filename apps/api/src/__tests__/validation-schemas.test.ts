@@ -57,9 +57,9 @@ describe('validation schemas', () => {
     const { createRecipeSchema } = await import('../planner/validation');
     const accepted = createRecipeSchema.safeParse({
       title: 'Teriyaki Chicken',
-      sourceType: 'themealdb',
+      sourceType: 'spoonacular',
       sourceId: '52772',
-      sourceUrl: 'https://www.themealdb.com/meal/52772',
+      sourceUrl: 'https://www.spoonacular.com/meal/52772',
     });
     expect(accepted.success).toBe(true);
 

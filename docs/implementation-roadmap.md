@@ -12,7 +12,7 @@ Monorepo, Docker Compose, auth stub, profile, planner core.
 | Profile: dietary preferences, macros, meals per day | done |
 | Planner: recipes CRUD, plans, plan items, shopping list | done |
 | Idempotency keys and optimistic concurrency on planner mutations | done |
-| Recipe search (Spoonacular → TheMealDB) and URL extraction | done |
+| Recipe search (Spoonacular) and URL extraction | done |
 | Nutrition validation (USDA → Edamam) | done |
 
 **Dropped:** the built-in chat assistant and its LLM provider configuration.
@@ -59,7 +59,7 @@ slot, and regenerate a shopping list without touching REST by hand.
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Spoonacular cost increases | Medium | High | TheMealDB fallback + caching |
+| Spoonacular cost increases | Medium | High | Caching; operator can add another provider later |
 | USDA unreliable for branded foods | Medium | Medium | Edamam fallback; confidence labels |
 | Slow validation (>10s per recipe) | Medium | Medium | Async BullMQ with status polling |
 | Rate limits hit during peak | Medium | Medium | In-process limiter now; Redis limiter later |

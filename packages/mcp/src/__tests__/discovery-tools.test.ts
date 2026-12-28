@@ -63,10 +63,10 @@ function resultText(result: Awaited<ReturnType<Client['callTool']>>): any {
 }
 
 const DETAIL = {
-  id: 'themealdb-52772',
-  source: 'themealdb',
+  id: 'spoonacular-52772',
+  source: 'spoonacular',
   sourceId: '52772',
-  sourceUrl: 'https://www.themealdb.com/meal/52772',
+  sourceUrl: 'https://spoonacular.com/recipe/52772',
   title: 'Teriyaki Chicken',
   imageUrl: 'https://img.example/teriyaki.jpg',
   cuisine: ['Japanese'],
@@ -89,8 +89,8 @@ describe('discovery tools', () => {
           success: true,
           data: [
             {
-              id: 'themealdb-52772',
-              source: 'themealdb',
+              id: 'spoonacular-52772',
+              source: 'spoonacular',
               source_id: '52772',
               source_url: null,
               title: 'Teriyaki Chicken',
@@ -116,10 +116,10 @@ describe('discovery tools', () => {
     });
     expect(resultText(result)).toEqual([
       {
-        id: 'themealdb-52772',
-        source: 'themealdb',
+        id: 'spoonacular-52772',
+        source: 'spoonacular',
         sourceId: '52772',
-        sourceUrl: 'https://www.themealdb.com/meal/52772',
+        sourceUrl: null,
         title: 'Teriyaki Chicken',
         imageUrl: 'img.jpg',
         cuisine: ['Japanese'],
@@ -133,11 +133,11 @@ describe('discovery tools', () => {
 
     const result = await client.callTool({
       name: 'get_external_recipe',
-      arguments: { externalId: 'themealdb-52772' },
+      arguments: { externalId: 'spoonacular-52772' },
     });
 
     expect(result.isError).toBeFalsy();
-    expect(calls[0]?.url).toBe('http://api.test/api/recipes/themealdb-52772');
+    expect(calls[0]?.url).toBe('http://api.test/api/recipes/spoonacular-52772');
     expect(resultText(result).ingredients).toEqual(DETAIL.ingredients);
     expect(resultText(result).instructions).toEqual(DETAIL.instructions);
   });
@@ -159,7 +159,7 @@ describe('discovery tools', () => {
     const created = {
       id: '11111111-2222-4333-8444-555555555555',
       title: 'Teriyaki Chicken',
-      sourceType: 'themealdb',
+      sourceType: 'spoonacular',
       sourceId: '52772',
       sourceUrl: DETAIL.sourceUrl,
     };
@@ -172,7 +172,7 @@ describe('discovery tools', () => {
     const result = await client.callTool({
       name: 'import_recipe',
       arguments: {
-        externalId: 'themealdb-52772',
+        externalId: 'spoonacular-52772',
         servings: 4,
         idempotencyKey: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
       },
@@ -189,7 +189,7 @@ describe('discovery tools', () => {
       servings: 4,
       ingredients: ['1 whole Chicken', '1/2 cup Soy Sauce'],
       instructions: DETAIL.instructions,
-      sourceType: 'themealdb',
+      sourceType: 'spoonacular',
       sourceId: '52772',
       sourceUrl: DETAIL.sourceUrl,
     });

@@ -46,7 +46,7 @@
 **recipes**
 - `id` UUID PK
 - `source_id` VARCHAR
-- `source_type` VARCHAR ('spoonacular' | 'themealdb' | 'url_extracted' | 'manual')
+- `source_type` VARCHAR ('spoonacular' | 'url_extracted' | 'manual')
 - `source_url` TEXT
 - `title` VARCHAR
 - `image_url` TEXT
@@ -117,7 +117,6 @@ AUTH_SECRET=your-secret-key
 # --- Optional External APIs ---
 # Recipe sources (optional — app degrades gracefully)
 SPOONACULAR_API_KEY=
-THEMEALDB_API_KEY=
 
 # Nutrition validation (optional — validation step skips if missing)
 USDA_FDC_API_KEY=
@@ -130,7 +129,7 @@ EDAMAM_APP_KEY=
 ### Recipes
 | Method | Path | Description |
 |--------|------------------------------|----------------------------------------|
-| POST | /api/recipes/search | Search recipes (Spoonacular → TheMealDB) |
+| POST | /api/recipes/search | Search recipes (Spoonacular) |
 | GET | /api/recipes/:id | Get recipe detail |
 | POST | /api/recipes/extract | Extract from URL |
 
@@ -160,8 +159,6 @@ optimistic concurrency; a stale `version` yields `409 Conflict`.
 ### Meal Plans
 | Method | Path | Description |
 |--------|------------------------------------|---------------------------------|
-| GET | /api/meal-plans | List meal plans |
-| GET | /api/meal-plans/:id | Get plan with items |
 
 ### Profile
 | Method | Path | Description |

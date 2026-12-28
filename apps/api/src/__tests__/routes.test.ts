@@ -106,47 +106,27 @@ describe('Recipe Routes', () => {
     vi.unstubAllGlobals();
   });
 
-  it('POST /api/recipes/search falls back to TheMealDB when Spoonacular is not configured', async () => {
+  it('POST /api/recipes/search returns 400 when Spoonacular is not configured', async () => {
     delete process.env.SPOONACULAR_API_KEY;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: vi.fn().mockResolvedValue({
-          meals: [
-            {
-              idMeal: '52772',
-              strMeal: 'Teriyaki Chicken',
-              strMealThumb: 'img.jpg',
-              strArea: 'Japanese',
-              strSource: 'https://example.com',
-            },
-          ],
-        }),
-      }),
-    );
     const { default: recipeRoutes } = await import('../routes/recipes');
     const app = new Hono();
     app.route('/api/recipes', recipeRoutes);
+    app.onError((err: any, c: any) => {
+      const status = err.status ?? 500;
+      return c.json({ success: false, error: err.message ?? 'Internal server error' }, status);
+    });
     const res = await app.request('/api/recipes/search', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-User-Id': 'user-1',
       },
-      // Distinct query so a real Redis cache entry can't satisfy this branch
-      body: JSON.stringify({ query: 'zzz-themealdb-fallback', maxResults: 5 }),
+      body: JSON.stringify({ query: 'zzz-no-key', maxResults: 5 }),
     });
+    expect(res.status).toBe(400);
     const body = (await res.json()) as any;
-    expect(body.success).toBe(true);
-    expect(body.data).toHaveLength(1);
-    expect(body.data[0]).toMatchObject({
-      id: 'themealdb-52772',
-      source: 'themealdb',
-      sourceId: '52772',
-      sourceUrl: 'https://example.com',
-      title: 'Teriyaki Chicken',
-    });
+    expect(body.success).toBe(false);
+    expect(body.error).toContain('Spoonacular');
   });
 
   it('POST /api/recipes/search calls Spoonacular and returns results', async () => {
@@ -190,23 +170,16 @@ describe('Recipe Routes', () => {
     });
   });
 
-  it('POST /api/recipes/search falls back to TheMealDB when Spoonacular fails', async () => {
+  it('POST /api/recipes/search returns 502 when Spoonacular fails', async () => {
     process.env.SPOONACULAR_API_KEY = 'test-key';
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockRejectedValueOnce(new Error('Spoonacular down'))
-        .mockResolvedValueOnce({
-          ok: true,
-          json: vi.fn().mockResolvedValue({
-            meals: [{ idMeal: '52771', strMeal: 'Chicken Curry', strArea: 'Indian' }],
-          }),
-        }),
-    );
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new Error('Spoonacular down')));
     const { default: recipeRoutes } = await import('../routes/recipes');
     const app = new Hono();
     app.route('/api/recipes', recipeRoutes);
+    app.onError((err: any, c: any) => {
+      const status = err.status ?? 500;
+      return c.json({ success: false, error: err.message ?? 'Internal server error' }, status);
+    });
     const res = await app.request('/api/recipes/search', {
       method: 'POST',
       headers: {
@@ -215,10 +188,10 @@ describe('Recipe Routes', () => {
       },
       body: JSON.stringify({ query: 'chicken' }),
     });
+    expect(res.status).toBe(502);
     const body = (await res.json()) as any;
-    expect(body.success).toBe(true);
-    expect(body.data).toHaveLength(1);
-    expect(body.data[0].source).toBe('themealdb');
+    expect(body.success).toBe(false);
+    expect(body.error).toContain('Recipe search failed');
   });
 
   it('GET /api/recipes/:id returns recipe detail', async () => {
@@ -239,75 +212,6 @@ describe('Recipe Routes', () => {
     const body = (await res.json()) as any;
     expect(body.success).toBe(true);
     expect(body.data.title).toBe('Pasta Detail');
-  });
-
-  it('GET /api/recipes/themealdb-:id returns normalized ingredients and instructions', async () => {
-    delete process.env.SPOONACULAR_API_KEY;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: vi.fn().mockResolvedValue({
-          meals: [
-            {
-              idMeal: '52772',
-              strMeal: 'Teriyaki Chicken',
-              strMealThumb: 'img.jpg',
-              strArea: 'Japanese',
-              strCategory: 'Chicken',
-              strSource: '',
-              strTags: 'Meat,Spicy',
-              strIngredient1: 'Chicken',
-              strMeasure1: '1 whole',
-              strIngredient2: 'Soy Sauce',
-              strMeasure2: '1/2 cup',
-              strIngredient3: '',
-              strMeasure3: '',
-              strInstructions: 'Step one.\r\nStep two.',
-            },
-          ],
-        }),
-      }),
-    );
-    const { default: recipeRoutes } = await import('../routes/recipes');
-    const app = new Hono();
-    app.route('/api/recipes', recipeRoutes);
-    const res = await app.request('/api/recipes/themealdb-52772', {
-      headers: { 'X-User-Id': 'user-1' },
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as any;
-    expect(body.data).toMatchObject({
-      id: 'themealdb-52772',
-      source: 'themealdb',
-      sourceId: '52772',
-      sourceUrl: 'https://www.themealdb.com/meal/52772',
-      title: 'Teriyaki Chicken',
-      category: 'Chicken',
-      tags: ['Meat', 'Spicy'],
-      ingredients: [
-        { name: 'Chicken', measure: '1 whole' },
-        { name: 'Soy Sauce', measure: '1/2 cup' },
-      ],
-      instructions: ['Step one.', 'Step two.'],
-    });
-  });
-
-  it('GET /api/recipes/themealdb-:id returns 404 for an unknown meal', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: vi.fn().mockResolvedValue({ meals: null }),
-      }),
-    );
-    const { default: recipeRoutes } = await import('../routes/recipes');
-    const app = new Hono();
-    app.route('/api/recipes', recipeRoutes);
-    const res = await app.request('/api/recipes/themealdb-999999', {
-      headers: { 'X-User-Id': 'user-1' },
-    });
-    expect(res.status).toBe(404);
   });
 
   it('GET /api/recipes/:id returns 404 when not found', async () => {
@@ -438,45 +342,5 @@ describe('Validation Routes', () => {
       body: JSON.stringify({ recipes: [] }),
     });
     expect(res.status).toBe(400);
-  });
-});
-
-describe('Meal Plan Routes', () => {
-  const mockListMealPlans = vi.fn();
-  const mockGetMealPlanWithItems = vi.fn();
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('GET /api/meal-plans returns list', async () => {
-    vi.doMock('../services/index', () => ({
-      MealPlanService: vi.fn().mockImplementation(() => ({
-        listMealPlans: mockListMealPlans,
-        getMealPlanWithItems: mockGetMealPlanWithItems,
-      })),
-    }));
-    mockListMealPlans.mockResolvedValueOnce([
-      { id: 'plan-1', title: 'Weekly Plan', status: 'active' },
-    ]);
-    const { default: mealPlanRoutes } = await import('../routes/meal-plans');
-    const app = new Hono();
-    app.route('/api/meal-plans', mealPlanRoutes);
-    const res = await app.request('/api/meal-plans', {
-      headers: { 'X-User-Id': 'user-1' },
-    });
-    const body = (await res.json()) as any;
-    expect(body.success).toBe(true);
-    expect(body.data).toHaveLength(1);
-  });
-
-  it('GET /api/meal-plans/:id returns 404 for missing plan', async () => {
-    mockGetMealPlanWithItems.mockResolvedValueOnce(null);
-    const { default: mealPlanRoutes } = await import('../routes/meal-plans');
-    const app = new Hono();
-    app.route('/api/meal-plans', mealPlanRoutes);
-    const res = await app.request('/api/meal-plans/non-existent', {
-      headers: { 'X-User-Id': 'user-1' },
-    });
-    expect(res.status).toBe(404);
   });
 });

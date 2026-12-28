@@ -29,8 +29,8 @@ Read (safe, no side effects):
 | `list_meal_plans` | All meal plans with `itemCount` |
 | `get_meal_plan` | One plan with its items by `planId` |
 | `list_shopping_list` | Shopping list derived from a plan by `planId` |
-| `search_recipes` | Search public recipe sources (Spoonacular if the server has a key, TheMealDB fallback); returns hits with `id` and `sourceUrl` |
-| `get_external_recipe` | One external recipe by `id` (`themealdb-52772` / `spoonacular-123`): ingredients with measures and instructions |
+| `search_recipes` | Search public recipe sources (Spoonacular when the server has a key); returns hits with `id` and `sourceUrl` |
+| `get_external_recipe` | One external recipe by `id` (`spoonacular-123`): ingredients with measures and instructions |
 | `search_my_recipes` | Search the user's own saved recipes by text (title, ingredients, cuisine, instructions) |
 | `validate_recipe` | Check claimed nutrition against USDA/Edamam; returns numbers or an honest `no_api_key` warning |
 | `extract_recipe_url` | Extract a recipe from an HTTPS page (requires Spoonacular on the server) |

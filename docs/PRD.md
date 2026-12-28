@@ -41,7 +41,7 @@ Rationo is a self-hosted meal planner that keeps recipes nutritionally honest. Y
 ### 4.1 Recipes
 - FR-01: System shall let the user create a recipe with title, servings, optional prep/cook times, ingredients, and instructions.
 - FR-02: System shall let the user search external recipe databases and import a result as a recipe.
-- FR-03: Each recipe records a `sourceType`: `spoonacular`, `themealdb`, `url_extracted`, or `manual`.
+- FR-03: Each recipe records a `sourceType`: `spoonacular`, `url_extracted`, or `manual`.
 - FR-04: Recipes are owned by the user creating them.
 - FR-05: Deleting a recipe is a soft delete so plans that reference it keep rendering.
 

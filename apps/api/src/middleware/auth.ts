@@ -2,6 +2,7 @@ import { createMiddleware } from 'hono/factory';
 import { HTTPException } from 'hono/http-exception';
 import { verifyAgentToken } from './agent-token.js';
 import { SESSION_COOKIE, readCookie, verifySessionToken } from '../services/session.js';
+import { currentSessionVersion } from '../services/auth.js';
 
 /**
  * Auth middleware — validates the caller identity.
@@ -72,6 +73,12 @@ export const authMiddleware = createMiddleware<{
     if (token) {
       const session = verifySessionToken(token, secret);
       if (!session) {
+        throw new HTTPException(401, { message: 'Session expired' });
+      }
+      // Server-side revocation check (R-9.9): a bump of session_version (logout,
+      // password change) invalidates every already-issued cookie.
+      const storedVersion = await currentSessionVersion(session.userId);
+      if (storedVersion === null || storedVersion !== session.sessionVersion) {
         throw new HTTPException(401, { message: 'Session expired' });
       }
       c.set('userId', session.userId);

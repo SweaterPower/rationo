@@ -10,19 +10,23 @@ import { provisionUserMiddleware } from './middleware/provision-user.js';
 import { rateLimit } from './middleware/rate-limit.js';
 import { idempotency } from './middleware/idempotency.js';
 import { auditTrail } from './middleware/audit.js';
+import { requestBodyLimit } from './middleware/body-limit.js';
 import { errorHandler } from './middleware/error.js';
-import { connectRedis, whenRedisReady } from './utils/cache.js';
-import { startValidationWorker } from './services/validation-queue.js';
+import { closeRedis, connectRedis, whenRedisReady } from './utils/cache.js';
+import { startValidationWorker, stopValidationWorker } from './services/validation-queue.js';
+import { startPurgeScheduler } from './services/purge.js';
 import { checkHealth } from './utils/health.js';
-import { runMigration } from '@rationo/database';
+import { closeDb, runMigration } from '@rationo/database';
 import authRoutes from './routes/auth.js';
 import profileRoutes from './routes/profile.js';
 import recipeRoutes from './routes/recipes.js';
 import validationRoutes from './routes/validation.js';
-import mealPlanRoutes from './routes/meal-plans.js';
 import plannerRoutes from './routes/planner.js';
 
 const app = new Hono();
+
+/** True once a shutdown signal was received; health reports 503 from then on. */
+let shuttingDown = false;
 
 // Trust proxy first (R-7.1): behind nginx X-Forwarded-* is nginx's word, but
 // only when the peer is loopback. Everything mounted below — logger, rate
@@ -51,17 +55,15 @@ app.use('*', pinoLogger);
 app.use('*', securityHeaders());
 app.use('*', corsAllowlist());
 
-// Body size limit: 100KB max for request bodies
-app.use('*', async (c, next) => {
-  const contentLength = parseInt(c.req.header('Content-Length') ?? '0', 10);
-  if (contentLength > 102_400) {
-    return c.json({ success: false, error: 'Request body too large (max 100KB)' }, 413);
-  }
-  await next();
-});
+// Body size limit: 100KB max measured on real bytes, so a chunked request
+// without Content-Length cannot bypass it (R-9.7).
+app.use('*', requestBodyLimit());
 
 // Health check (no auth): reports database and Redis readiness.
 app.get('/api/health', async (c) => {
+  if (shuttingDown) {
+    return c.json({ status: 'shutting_down' }, 503);
+  }
   const report = await checkHealth();
   return c.json(report.body, report.statusCode);
 });
@@ -101,7 +103,6 @@ app.use('/api/planner/*', auditTrail());
 app.route('/api/profile', profileRoutes);
 app.route('/api/recipes', recipeRoutes);
 app.route('/api/validation', validationRoutes);
-app.route('/api/meal-plans', mealPlanRoutes);
 app.route('/api/planner', plannerRoutes);
 
 // Error handling
@@ -110,14 +111,19 @@ app.onError(errorHandler);
 const port = parseInt(process.env.PORT ?? '3001', 10);
 
 async function startup() {
-  // Run database migrations
+  // Fail fast (R-9.8): serving traffic against a missing or stale schema is
+  // worse than not starting at all — the orchestrator restarts us instead.
+  if (process.env.NODE_ENV === 'production' && !process.env.AUTH_SECRET) {
+    console.error('🗄  FATAL: AUTH_SECRET is required in production — refusing to start');
+    process.exit(1);
+  }
+
   try {
     await runMigration();
     console.log('🗄  Database migrations applied');
   } catch (err: any) {
-    // Some migrations may already have been applied (e.g. via drizzle-kit push)
-    // In that case, continue startup — the schema is already in place
-    console.warn('🗄  Migration note:', err.message);
+    console.error('🗄  Migration failed — refusing to start:', err?.message ?? err);
+    process.exit(1);
   }
 
   // Connect to Redis (optional). connectRedis() reports the real state and
@@ -140,8 +146,62 @@ async function startup() {
   console.log(
     `🚀 Rationo API starting on port ${port} (auth: ${passwordModeEnabled() ? 'password' : 'dev header'})`,
   );
-  serve({ fetch: app.fetch, port });
+  server = serve({ fetch: app.fetch, port });
+  stopPurge = startPurgeScheduler();
 }
+
+let server: ReturnType<typeof serve> | null = null;
+let stopPurge: (() => void) | null = null;
+
+/**
+ * Graceful shutdown (R-9.8): stop accepting connections, let in-flight
+ * requests finish, close the validation worker first (it drains its BullMQ
+ * connection), then Redis and the Postgres pool. A second signal exits at once.
+ */
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) {
+    console.error(`Received ${signal} again — exiting immediately`);
+    process.exit(1);
+  }
+  shuttingDown = true;
+  console.log(`Received ${signal} — shutting down`);
+
+  const timeoutMs = Number(process.env.SHUTDOWN_TIMEOUT_MS ?? 10_000);
+  const force = setTimeout(() => {
+    console.error(`Shutdown timed out after ${timeoutMs}ms — forcing exit`);
+    process.exit(1);
+  }, timeoutMs);
+  force.unref();
+
+  try {
+    if (server) {
+      const s = server;
+      await new Promise<void>((resolve) => {
+        s.close(() => resolve());
+        // Keep-alive sockets would otherwise hold close() open until timeout.
+        (s as { closeIdleConnections?: () => void }).closeIdleConnections?.();
+      });
+    }
+    stopPurge?.();
+    stopPurge = null;
+    await stopValidationWorker().catch((err) =>
+      console.warn('Worker shutdown note:', err instanceof Error ? err.message : err),
+    );
+    await closeRedis().catch((err) =>
+      console.warn('Redis shutdown note:', err instanceof Error ? err.message : err),
+    );
+    await closeDb();
+    clearTimeout(force);
+    console.log('Shutdown complete');
+    process.exit(0);
+  } catch (err: any) {
+    console.error('Shutdown error:', err?.message ?? err);
+    process.exit(1);
+  }
+}
+
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
 
 startup();
 

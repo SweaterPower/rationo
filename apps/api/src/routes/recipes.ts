@@ -10,7 +10,7 @@ const router = new Hono<{ Variables: { userId: string } }>();
 /** One external search hit, normalized for agents and the MCP layer (R-8.3). */
 interface ExternalRecipeSummary {
   id: string;
-  source: 'themealdb' | 'spoonacular';
+  source: 'spoonacular';
   sourceId: string;
   sourceUrl: string | null;
   title: string;
@@ -37,10 +37,6 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function themealdbPageUrl(id: string): string {
-  return `https://www.themealdb.com/meal/${id}`;
-}
-
 /** Split free-text instructions into clean paragraphs/steps. */
 function splitInstructions(raw: unknown): string[] {
   const source = typeof raw === 'string' ? raw.replace(/<[^>]+>/g, ' ') : '';
@@ -48,43 +44,6 @@ function splitInstructions(raw: unknown): string[] {
     .split(/\r?\n+/)
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .filter((line) => line.length > 0);
-}
-
-function normalizeMealDbSummary(meal: any): ExternalRecipeSummary {
-  const sourceId = String(meal.idMeal);
-  return {
-    id: `themealdb-${sourceId}`,
-    source: 'themealdb',
-    sourceId,
-    sourceUrl: text(meal.strSource) || themealdbPageUrl(sourceId),
-    title: text(meal.strMeal),
-    imageUrl: text(meal.strMealThumb) || null,
-    cuisine: text(meal.strArea) ? [text(meal.strArea)] : [],
-  };
-}
-
-function normalizeMealDbDetail(meal: any): ExternalRecipeDetail {
-  const summary = normalizeMealDbSummary(meal);
-  const ingredients: Array<{ name: string; measure: string }> = [];
-  // TheMealDB spreads ingredients across numbered strIngredientN/strMeasureN keys.
-  for (let index = 1; index <= 20; index += 1) {
-    const name = text(meal[`strIngredient${index}`]);
-    if (!name) continue;
-    ingredients.push({ name, measure: text(meal[`strMeasure${index}`]) });
-  }
-  const tags = text(meal.strTags)
-    .split(',')
-    .map((tag) => tag.trim())
-    .filter(Boolean);
-  return {
-    ...summary,
-    category: text(meal.strCategory) || null,
-    tags,
-    ingredients,
-    instructions: splitInstructions(meal.strInstructions),
-    servings: null,
-    nutrition: null,
-  };
 }
 
 function normalizeSpoonacularSummary(result: any): ExternalRecipeSummary {
@@ -154,34 +113,6 @@ function normalizeSpoonacularDetail(data: any): ExternalRecipeDetail {
   };
 }
 
-/**
- * Search TheMealDB (free, no API key required). Used as the primary source when
- * Spoonacular is not configured and as the fallback when Spoonacular fails.
- */
-async function searchTheMealDB(
-  query: string,
-  maxResults?: number,
-): Promise<ExternalRecipeSummary[]> {
-  const res = await fetch(
-    `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`,
-    { signal: AbortSignal.timeout(15_000) },
-  );
-  const data = (await res.json()) as { meals?: any[] };
-  return (data.meals ?? []).slice(0, maxResults ?? 5).map(normalizeMealDbSummary);
-}
-
-/** Look up one TheMealDB meal by its numeric id. Returns null when unknown. */
-async function fetchTheMealDB(id: string): Promise<ExternalRecipeDetail | null> {
-  const res = await fetch(
-    `https://www.themealdb.com/api/json/v1/1/lookup.php?i=${encodeURIComponent(id)}`,
-    { signal: AbortSignal.timeout(15_000) },
-  );
-  if (!res.ok) return null;
-  const data = (await res.json()) as { meals?: any[] };
-  const meal = data.meals?.[0];
-  return meal ? normalizeMealDbDetail(meal) : null;
-}
-
 async function fetchSpoonacular(id: string, key: string): Promise<ExternalRecipeDetail | null> {
   const res = await fetch(
     `https://api.spoonacular.com/recipes/${encodeURIComponent(id)}/information?apiKey=${key}`,
@@ -201,17 +132,12 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
   const cached = await cacheGet<ExternalRecipeSummary[]>(cacheKey);
   if (cached) return c.json({ success: true, data: cached });
 
-  // Without Spoonacular, fall back to TheMealDB rather than returning nothing.
+  // Spoonacular is the only external recipe source (TheMealDB was removed).
   const spoonacularKey = process.env.SPOONACULAR_API_KEY;
   if (!spoonacularKey) {
-    try {
-      const meals = await searchTheMealDB(query, maxResults);
-      await cacheSet(cacheKey, meals, RECIPE_TTL);
-      return c.json({ success: true, data: meals });
-    } catch (err: any) {
-      requestLogger(c).error({ err, message: err.message }, 'TheMealDB search failed');
-      return c.json({ success: true, data: [] });
-    }
+    throw new HTTPException(400, {
+      message: 'Spoonacular API key not configured for recipe search',
+    });
   }
 
   try {
@@ -240,36 +166,16 @@ router.post('/search', zValidator('json', searchRecipesSchema), async (c) => {
     return c.json({ success: true, data: results });
   } catch (err: any) {
     requestLogger(c).error({ err, message: err.message }, 'Spoonacular search failed');
-
-    // Fallback: try TheMealDB
-    try {
-      const meals = await searchTheMealDB(query, maxResults);
-      await cacheSet(cacheKey, meals, RECIPE_TTL);
-      return c.json({ success: true, data: meals });
-    } catch (fallbackErr: any) {
-      requestLogger(c).error({ err: fallbackErr }, 'TheMealDB fallback also failed');
-      return c.json({ success: true, data: [] });
-    }
+    const detail = process.env.NODE_ENV === 'production' ? 'Upstream error' : err.message;
+    throw new HTTPException(502, { message: `Recipe search failed: ${detail}` });
   }
 });
 
 // GET /api/recipes/:id
-// Accepts prefixed external ids: `themealdb-<id>` and `spoonacular-<id>`.
-// A bare id keeps the historical meaning (Spoonacular) for existing clients.
+// Accepts a prefixed Spoonacular id (`spoonacular-<id>`); a bare id keeps the
+// historical meaning (Spoonacular) for existing clients.
 router.get('/:id', async (c) => {
   const { id } = c.req.param();
-
-  if (id.startsWith('themealdb-')) {
-    const sourceId = id.slice('themealdb-'.length);
-    if (!/^\d+$/.test(sourceId)) throw new HTTPException(404, { message: 'Recipe not found' });
-    try {
-      const detail = await fetchTheMealDB(sourceId);
-      if (detail) return c.json({ success: true, data: detail });
-    } catch (err: any) {
-      requestLogger(c).error({ err }, 'TheMealDB lookup failed');
-    }
-    throw new HTTPException(404, { message: 'Recipe not found' });
-  }
 
   const spoonacularKey = process.env.SPOONACULAR_API_KEY;
   if (id.startsWith('spoonacular-')) {

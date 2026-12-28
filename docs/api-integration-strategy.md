@@ -2,14 +2,13 @@
 
 ## 1. Overview
 
-Rationo integrates with **4 optional external APIs** and **1 internal recipe
+Rationo integrates with **3 optional external APIs** and **1 internal recipe
 extraction path**. Nothing is required: with no keys configured the app still
 creates recipes, builds plans, and produces shopping lists.
 
 | API | Who Provides It | Data Flow | Required? |
 |-----------------|-----------------|-----------|-----------|
 | Spoonacular | App (env) | Server-side API calls for recipe search and URL extraction | No |
-| TheMealDB | App (env) | Server-side API calls for the search fallback | No |
 | USDA FDC | App (env) | Server-side API calls for nutrition validation | No |
 | Edamam | App (env) | Server-side API calls for nutrition fallback | No |
 
@@ -29,8 +28,7 @@ Rationo.
 
 | Missing configuration | Effect |
 |---|---|
-| No `SPOONACULAR_API_KEY` | Recipe search falls back to TheMealDB; URL extraction unavailable |
-| No `THEMEALDB_API_KEY` | Not applicable — TheMealDB needs no key; the search fallback works without one |
+| No `SPOONACULAR_API_KEY` | Recipe search and URL extraction return an explicit error |
 | No USDA/Edamam keys | Validation returns "no source" instead of numbers |
 | No Redis | Cache and batch validation unavailable; single validation still works |
 
@@ -50,9 +48,8 @@ Rationo.
 
 ### Fallback Strategy
 1. Try `complexSearch` with user's filters
-2. If points exhausted or 0 results: Try TheMealDB
-3. If still 0: try `extract` when the user supplied a URL
-4. Otherwise return an empty list — Rationo never fabricates a recipe
+2. If points are exhausted or the upstream fails: return an explicit 502 error
+3. If 0 results: return an empty list — Rationo never fabricates a recipe
 
 ## 5. USDA FDC Integration (Primary Nutrition)
 
@@ -119,28 +116,7 @@ Edamam charges monthly licensing per recipe. Use ETags to avoid re-analysis char
 - `304 Not Modified` = no charge, use cached data
 - `409 Conflict` = recipe changed, re-analyze
 
-## 7. TheMealDB Integration (Secondary Recipe Source)
-
-### Base URL
-`https://www.themealdb.com/api/json/v1/1`
-
-### Endpoints Used
-
-| Endpoint | Purpose |
-|-------------------------|------------------------------|
-| /search.php?s={name} | Search by name |
-| /lookup.php?i={id} | Get full meal detail (used by `GET /api/recipes/themealdb-<id>`) |
-| /random.php | Get random meal |
-| /filter.php?i={ingr} | Filter by ingredient |
-| /filter.php?c={cat} | Filter by category |
-| /filter.php?a={area} | Filter by cuisine area |
-
-### Limitations
-- Free tier: ~100 meal items in test database
-- No nutritional data included
-- Supporter key ($1-2/month) unlocks full database + multi-ingredient filter
-
-## 8. Web Scraper Module
+## 7. Web Scraper Module
 
 ### Strategy
 1. Attempt Spoonacular's `/recipes/extract` endpoint first (handles most sites)
@@ -154,7 +130,7 @@ Edamam charges monthly licensing per recipe. Use ETags to avoid re-analysis char
 - Schema.org Recipe JSON-LD: `<script type="application/ld+json">`
 - Common recipe card patterns: h-recipe microformat, structured lists
 
-## 9. Rate Limit Management
+## 8. Rate Limit Management
 
 ### Architecture
 - **Redis sliding window** per API per key
@@ -171,7 +147,7 @@ Edamam charges monthly licensing per recipe. Use ETags to avoid re-analysis char
   After 4th: enqueue for later or fallback to alternate API
 ```
 
-## 10. Caching Rules
+## 9. Caching Rules
 
 | Data Type | TTL | Storage | Invalidation |
 |--------------------|----------|---------|------------------------------|
@@ -180,7 +156,7 @@ Edamam charges monthly licensing per recipe. Use ETags to avoid re-analysis char
 | Nutrition (ingr) | 24 hours | Redis | TTL expiry |
 | Nutrition (recipe) | 24 hours | Redis | Manual re-validation |
 
-## 11. Error Handling Matrix
+## 10. Error Handling Matrix
 
 | Scenario | Action |
 |-------------------|-----------------------------------------------------|

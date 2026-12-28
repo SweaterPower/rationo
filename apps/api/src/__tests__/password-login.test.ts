@@ -13,7 +13,13 @@ vi.mock('../middleware/logger', () => ({
 // "look a user up by email" and "look a user up by id", so a tiny fake keeps
 // these tests about cookies and sessions rather than about Drizzle.
 const state: {
-  users: Array<{ id: string; email: string; name: string | null; passwordHash: string }>;
+  users: Array<{
+    id: string;
+    email: string;
+    name: string | null;
+    passwordHash: string;
+    sessionVersion?: number;
+  }>;
 } = {
   users: [],
 };
@@ -35,12 +41,26 @@ vi.mock('@rationo/database', () => ({
         where: (cond: any) => Promise.resolve(state.users.filter((u) => matchCondition(cond, u))),
       }),
     }),
+    update: () => ({
+      set: (values: Record<string, unknown>) => ({
+        where: (cond: any) => {
+          const matched = state.users.filter((u) => matchCondition(cond, u));
+          for (const user of matched) Object.assign(user, values);
+          return {
+            returning: async () =>
+              matched.map((u) => ({ id: u.id, sessionVersion: u.sessionVersion ?? 0 })),
+          };
+        },
+      }),
+    }),
   }),
   users: {
     id: { name: 'id' },
     email: { name: 'email' },
     name: { name: 'name' },
     passwordHash: { name: 'passwordHash' },
+    sessionVersion: { name: 'sessionVersion' },
+    updatedAt: { name: 'updatedAt' },
   },
 }));
 
@@ -71,6 +91,7 @@ async function seedUser(id = '11111111-1111-4111-8111-111111111111') {
       email: 'owner@example.com',
       name: 'Owner',
       passwordHash: await hashPassword(PASSWORD),
+      sessionVersion: 0,
     },
     // A user without a password must never be able to log in.
     {
@@ -78,6 +99,7 @@ async function seedUser(id = '11111111-1111-4111-8111-111111111111') {
       email: 'nopass@example.com',
       name: null,
       passwordHash: '',
+      sessionVersion: 0,
     },
   ];
   return id;
@@ -512,5 +534,71 @@ describe('password login (R-7.2)', () => {
       if (savedCsrf === undefined) delete process.env.CSRF_MODE;
       else process.env.CSRF_MODE = savedCsrf;
     }
+  });
+
+  it('revokes the session server-side on logout (R-9.9)', async () => {
+    await seedUser();
+    const app = await buildApp();
+
+    const loginRes = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.com', password: PASSWORD }),
+    });
+    const cookie = cookiePair(loginRes.headers.get('Set-Cookie')!);
+
+    // The cookie still works before logout.
+    expect((await app.request('/api/profile', { headers: { Cookie: cookie } })).status).toBe(200);
+
+    const out = await app.request('/api/auth/logout', {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    expect(out.status).toBe(200);
+
+    // Even a copied cookie is dead afterwards.
+    expect((await app.request('/api/profile', { headers: { Cookie: cookie } })).status).toBe(401);
+    expect((await app.request('/api/auth/session', { headers: { Cookie: cookie } })).status).toBe(
+      401,
+    );
+
+    // A fresh login works again.
+    const relogin = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.com', password: PASSWORD }),
+    });
+    expect(relogin.status).toBe(200);
+  });
+
+  it('revokes old sessions when the password changes (R-9.9)', async () => {
+    const userId = await seedUser();
+    const app = await buildApp();
+
+    const loginRes = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.com', password: PASSWORD }),
+    });
+    const cookie = cookiePair(loginRes.headers.get('Set-Cookie')!);
+
+    const { AuthService } = await import('../services/auth');
+    await new AuthService().setPassword(userId, 'a brand new strong password');
+
+    expect((await app.request('/api/profile', { headers: { Cookie: cookie } })).status).toBe(401);
+
+    const oldPass = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.com', password: PASSWORD }),
+    });
+    expect(oldPass.status).toBe(401);
+
+    const newPass = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.com', password: 'a brand new strong password' }),
+    });
+    expect(newPass.status).toBe(200);
   });
 });

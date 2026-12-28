@@ -3,9 +3,9 @@
  * without a DOM.
  *
  * Contract §7 promises a plan stays restorable for 30 days and that the web UI
- * exposes a view for exactly that window. The API happily lists every
- * soft-deleted row (the nightly hard-delete job is still deferred), so the
- * window is applied here: the view shows what the contract actually promises.
+ * exposes a view for exactly that window. The API lists every soft-deleted row; the server purges rows past the
+ * window every few hours (apps/api/src/services/purge.ts), and the window is
+ * also applied here so the view shows exactly what the contract promises.
  */
 
 import type { PlannerPlan } from './planner-api';

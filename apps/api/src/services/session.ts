@@ -64,6 +64,8 @@ const CLOCK_TOLERANCE_SECONDS = 60;
 export interface SessionClaims {
   userId: string;
   expiresAt: number;
+  /** User's session_version at issue time (R-9.9). Missing in legacy tokens = 0. */
+  sessionVersion?: number;
 }
 
 function b64url(input: Buffer | string): string {
@@ -76,7 +78,14 @@ function sign(payload: string, secret: string): Buffer {
 
 /** Builds a signed session token for one user. */
 export function issueSessionToken(claims: SessionClaims, secret: string): string {
-  const payload = b64url(JSON.stringify({ sid: claims.userId, exp: claims.expiresAt, v: 1 }));
+  const payload = b64url(
+    JSON.stringify({
+      sid: claims.userId,
+      exp: claims.expiresAt,
+      v: 1,
+      sv: claims.sessionVersion ?? 0,
+    }),
+  );
   return payload + '.' + sign(payload, secret).toString('base64url');
 }
 
@@ -103,7 +112,11 @@ export function verifySessionToken(
   }
   if (!raw || typeof raw.sid !== 'string' || typeof raw.exp !== 'number') return null;
   if (raw.exp + CLOCK_TOLERANCE_SECONDS < nowSeconds) return null;
-  return { userId: raw.sid, expiresAt: raw.exp };
+  return {
+    userId: raw.sid,
+    expiresAt: raw.exp,
+    sessionVersion: typeof raw.sv === 'number' ? raw.sv : 0,
+  };
 }
 
 /**

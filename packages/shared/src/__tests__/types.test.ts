@@ -7,7 +7,7 @@ describe('@rationo/shared types', () => {
   });
 
   it('supports all SourceType values', () => {
-    const sources: string[] = ['spoonacular', 'themealdb', 'url_extracted', 'manual'];
+    const sources: string[] = ['spoonacular', 'spoonacular', 'url_extracted', 'manual'];
     expect(sources).toHaveLength(4);
     expect(sources).toContain('manual');
   });

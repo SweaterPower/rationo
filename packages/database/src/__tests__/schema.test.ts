@@ -8,14 +8,12 @@ describe('@rationo/database schema', () => {
     expect(mod.recipes).toBeDefined();
     expect(mod.mealPlans).toBeDefined();
     expect(mod.mealPlanItems).toBeDefined();
-    expect(mod.nutritionCache).toBeDefined();
-    expect(mod.recipeCache).toBeDefined();
     expect(mod.shoppingListItems).toBeDefined();
     expect(mod.entityChanges).toBeDefined();
     const tableNames = Object.keys(mod).filter(
       (k) => k !== 'getDb' && k !== 'closeDb' && k !== 'runMigration',
     );
-    expect(tableNames).toHaveLength(9);
+    expect(tableNames).toHaveLength(7);
   });
 
   it('recipes table is owned by a user', async () => {
@@ -37,7 +35,7 @@ describe('@rationo/database schema', () => {
     expect(columns).toContain('id');
     expect(columns).toContain('email');
     expect(columns).toContain('name');
-    expect(columns).toContain('clerkId');
+    expect(columns).not.toContain('clerkId');
     expect(columns).toContain('createdAt');
     expect(columns).toContain('updatedAt');
   });
@@ -105,11 +103,9 @@ describe('@rationo/database schema', () => {
     expect(columns).toContain('instructions');
   });
 
-  it('cache tables have expiry logic', async () => {
-    const { nutritionCache, recipeCache } = await import('../schema');
-    expect(Object.keys(nutritionCache)).toContain('expiresAt');
-    expect(Object.keys(nutritionCache)).toContain('cacheKey');
-    expect(Object.keys(recipeCache)).toContain('expiresAt');
-    expect(Object.keys(recipeCache)).toContain('cacheType');
+  it('dead cache tables are gone from the schema', async () => {
+    const mod: any = await import('../schema');
+    expect(mod.nutritionCache).toBeUndefined();
+    expect(mod.recipeCache).toBeUndefined();
   });
 });

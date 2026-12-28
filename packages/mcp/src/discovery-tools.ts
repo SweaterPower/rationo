@@ -23,7 +23,7 @@ export interface DiscoveryClient extends ReadClient {
   post<T>(path: string, body?: unknown, options?: MutationOptions): Promise<T>;
 }
 
-type ExternalSource = 'themealdb' | 'spoonacular';
+type ExternalSource = 'spoonacular';
 
 interface ExternalRecipeSummary {
   id: string;
@@ -69,20 +69,13 @@ function firstString(...values: unknown[]): string {
  */
 function normalizeSummary(raw: any): ExternalRecipeSummary {
   const rawId = clean(raw?.id);
-  const source: ExternalSource =
-    raw?.source === 'spoonacular' || raw?.source === 'themealdb'
-      ? raw.source
-      : rawId.startsWith('spoonacular-')
-        ? 'spoonacular'
-        : 'themealdb';
+  const source: ExternalSource = 'spoonacular';
   const sourceId = firstString(
     raw?.sourceId,
     raw?.source_id,
     rawId.startsWith(`${source}-`) ? rawId.slice(source.length + 1) : '',
   );
   const id = rawId || (sourceId ? `${source}-${sourceId}` : '');
-  const fallbackUrl =
-    source === 'themealdb' && sourceId ? `https://www.themealdb.com/meal/${sourceId}` : null;
   const cuisineRaw = raw?.cuisine ?? raw?.cuisines;
   const cuisine = Array.isArray(cuisineRaw)
     ? cuisineRaw.map((item: unknown) => clean(item)).filter(Boolean)
@@ -93,7 +86,7 @@ function normalizeSummary(raw: any): ExternalRecipeSummary {
     id,
     source,
     sourceId,
-    sourceUrl: firstString(raw?.sourceUrl, raw?.source_url) || fallbackUrl,
+    sourceUrl: firstString(raw?.sourceUrl, raw?.source_url) || null,
     title: clean(raw?.title),
     imageUrl: firstString(raw?.imageUrl, raw?.image_url, raw?.image) || null,
     cuisine,
@@ -170,12 +163,12 @@ export function registerDiscoveryTools(server: McpServer, client: DiscoveryClien
     {
       title: 'Search external recipes',
       description:
-        'Search public recipe sources through the Rationo API (Spoonacular when the server ' +
-        'has a key, TheMealDB fallback otherwise). Returns normalized summaries with ' +
+        'Search public recipe sources through the Rationo API (Spoonacular; the server ' +
+        'must have a key configured). Returns normalized summaries with ' +
         '`id` (pass it to get_external_recipe), `source`, `sourceId`, `sourceUrl`, title, ' +
         'image and cuisine. Results carry no ingredients yet — fetch details before judging ' +
-        'proportions. An empty list means the source had no matches or was unavailable; do ' +
-        'not invent recipes.',
+        'proportions. An empty list means the source had no matches; an unavailable ' +
+        'provider returns an explicit error. Do not invent recipes.',
       inputSchema: {
         query: z.string().min(1).max(200).describe('Dish or ingredient to search for'),
         cuisine: z.string().max(100).optional().describe('Cuisine filter, when supported'),
@@ -204,16 +197,16 @@ export function registerDiscoveryTools(server: McpServer, client: DiscoveryClien
     {
       title: 'Get external recipe details',
       description:
-        'Fetch one external recipe by its prefixed id (`themealdb-52772` or ' +
-        '`spoonacular-123`). Returns title, sourceUrl, ingredients with measures, and ' +
+        'Fetch one external recipe by its prefixed id (`spoonacular-123`). ' +
+        'Returns title, sourceUrl, ingredients with measures, and ' +
         'instructions. Use it on 2–3 candidates from search_recipes before choosing one; ' +
         'never fill missing ingredients or amounts from memory.',
       inputSchema: {
         externalId: z
           .string()
           .regex(
-            /^(themealdb|spoonacular)-[A-Za-z0-9][A-Za-z0-9_-]*$/,
-            'Expected prefixed id: themealdb-<numeric id> or spoonacular-<numeric id>',
+            /^spoonacular-[A-Za-z0-9][A-Za-z0-9_-]*$/,
+            'Expected prefixed id: spoonacular-<numeric id>',
           )
           .describe('External recipe id from search_recipes'),
       },
@@ -242,8 +235,8 @@ export function registerDiscoveryTools(server: McpServer, client: DiscoveryClien
         externalId: z
           .string()
           .regex(
-            /^(themealdb|spoonacular)-[A-Za-z0-9][A-Za-z0-9_-]*$/,
-            'Expected prefixed id: themealdb-<numeric id> or spoonacular-<numeric id>',
+            /^spoonacular-[A-Za-z0-9][A-Za-z0-9_-]*$/,
+            'Expected prefixed id: spoonacular-<numeric id>',
           )
           .describe('External recipe id from search_recipes'),
         title: z.string().min(1).max(500).optional().describe('Optional title override'),
