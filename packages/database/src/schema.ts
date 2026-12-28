@@ -130,7 +130,9 @@ export const mealPlanItems = pgTable(
       .references(() => mealPlans.id, { onDelete: 'cascade' }),
     recipeId: uuid('recipe_id')
       .notNull()
-      .references(() => recipes.id, { onDelete: 'cascade' }),
+      // RESTRICT, not CASCADE: a hard-deleted recipe must fail loudly instead
+      // of silently wiping planned meals that reference it.
+      .references(() => recipes.id, { onDelete: 'restrict' }),
     date: date('date').notNull(),
     mealSlot: varchar('meal_slot', { length: 20 }).notNull(),
     servingsPlanned: integer('servings_planned').default(1),

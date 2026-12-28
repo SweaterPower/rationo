@@ -244,7 +244,9 @@ Status: **implemented** for recipes and meal plans.
 Status: **implemented** for plans (`POST /api/planner/plans/{id}/restore`, enforcing
 the 30-day recovery window);
 recipes and plan items are soft-deleted but have no restore route yet, so their
-MCP previews say so in `warning`. Rows older than 30 days are hard-deleted by the
+MCP previews say so in `warning`. `meal_plan_items.recipe_id` is ON DELETE
+RESTRICT, so even a manual hard delete of a recipe fails instead of cascading
+into planned meals. Rows older than 30 days are hard-deleted by the
 purge scheduler (`apps/api/src/services/purge.ts`, runs at startup and every 6h,
 `PURGE_INTERVAL_MS` overrides the interval); soft-deleted recipes are left in
 the database — recipes are never hard-deleted automatically.
