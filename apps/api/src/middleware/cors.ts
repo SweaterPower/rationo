@@ -26,7 +26,8 @@ import { cors } from 'hono/cors';
  *   behaviour.
  *
  * `Authorization` and `Idempotency-Key`/`If-Match` are allowed request
- * headers so an allow-listed console can send the bearer; `credentials` stays
+ * headers so an allow-listed console can send the bearer; `X-CSRF-Token` is
+ * allowed for cookie-authenticated mutations (R-7.5); `credentials` stays
  * on for the cookie flow when an origin is allowed.
  */
 
@@ -55,6 +56,6 @@ export function corsAllowlist(raw: string | undefined = process.env.CORS_ORIGINS
     origin: (origin) => (isOriginAllowed(origin, raw) ? origin : null),
     credentials: true,
     allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'If-Match'],
+    allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'If-Match', 'X-CSRF-Token'],
   });
 }

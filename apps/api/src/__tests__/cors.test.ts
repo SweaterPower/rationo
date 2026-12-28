@@ -53,15 +53,16 @@ describe('CORS allow-list', () => {
       headers: {
         Origin: 'https://agent.example',
         'Access-Control-Request-Method': 'GET',
-        'Access-Control-Request-Headers': 'authorization, idempotency-key, if-match',
+        'Access-Control-Request-Headers': 'authorization, idempotency-key, if-match, x-csrf-token',
       },
     });
     expect(res.status).toBe(204);
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://agent.example');
     expect(res.headers.get('Access-Control-Allow-Credentials')).toBe('true');
-    expect(res.headers.get('Access-Control-Allow-Headers')?.toLowerCase()).toContain(
-      'authorization',
-    );
+    const allowHeaders = res.headers.get('Access-Control-Allow-Headers')?.toLowerCase() ?? '';
+    expect(allowHeaders).toContain('authorization');
+    // Cookie-authenticated mutations need X-CSRF-Token (R-7.5, R-10.1).
+    expect(allowHeaders).toContain('x-csrf-token');
   });
 
   it('an unlisted origin gets no CORS headers, but the request still runs', async () => {
