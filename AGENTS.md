@@ -125,10 +125,9 @@ it does, the only clients are the REST API and the web UI.
 | Route | File | Purpose |
 |-------|------|---------|
 | `/api/profile/*` | `profile.ts` | GET/PATCH user dietary preferences |
-| `/api/recipes/*` | `recipes.ts` | POST /search (Spoonacular→TheMealDB fallback), GET /:id, POST /extract (URL) |
+| `/api/recipes/*` | `recipes.ts` | POST /search (Spoonacular), GET /:id, POST /extract (URL) |
 | `/api/planner/*` | `planner.ts` | Recipes CRUD, plan CRUD, plan items, shopping list; `Idempotency-Key` replay and optimistic concurrency |
 | `/api/validation/*` | `validation.ts` | POST /validate-recipe (sync), POST /validate-batch (async via BullMQ), GET /status/:jobId |
-| `/api/meal-plans/*` | `meal-plans.ts` | GET list, GET /:id with recipe data, GET /:id/nutrition |
 
 ### Services (`apps/api/src/services/`)
 
@@ -178,8 +177,7 @@ There is no session state machine and no streaming endpoint.
 
 | API | Config Env Var | Used By | Fallback if Missing |
 |-----|---------------|---------|-------------------|
-| Spoonacular | `SPOONACULAR_API_KEY` | Recipe search | TheMealDB fallback |
-| TheMealDB | `THEMEALDB_API_KEY` | Recipe search (free, no key needed) | Search returns empty |
+| Spoonacular | `SPOONACULAR_API_KEY` | Recipe search | Explicit 400 error |
 | USDA FDC | `USDA_FDC_API_KEY` | Nutrition validation | Edamam fallback |
 | Edamam | `EDAMAM_APP_ID`, `EDAMAM_APP_KEY` | Nutrition validation | Validation unavailable |
 
