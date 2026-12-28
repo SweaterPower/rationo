@@ -152,7 +152,8 @@ No entity is hard-deleted by user action. Every mutable table has:
 - Recipes and plan items are soft-deleted but have no restore route; their MCP
   previews say so in `warning`.
 - After 30 days, a scheduled purge (startup + every 6h) hard-deletes soft-deleted
-  rows; soft-deleted recipes are kept while a live plan item still references them.
+  plans, plan items and shopping-list items. Soft-deleted recipes are never
+  hard-deleted automatically — they stay hidden in the database.
 
 The web UI exposes a "Recently deleted" view (`/planner/deleted`) so the user can
 recover from agent mistakes; it lists deleted plans with the days left in the

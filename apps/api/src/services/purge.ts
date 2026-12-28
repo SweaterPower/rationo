@@ -1,5 +1,5 @@
-import { getDb, mealPlans, mealPlanItems, recipes, shoppingListItems } from '@rationo/database';
-import { and, lt, sql } from 'drizzle-orm';
+import { getDb, mealPlans, mealPlanItems, shoppingListItems } from '@rationo/database';
+import { lt } from 'drizzle-orm';
 import { logger } from '../middleware/logger.js';
 
 /** Recovery window promised by the UI/MCP/docs: soft-deleted rows live 30 days. */
@@ -10,17 +10,15 @@ export interface PurgeResult {
   shoppingListItems: number;
   mealPlanItems: number;
   mealPlans: number;
-  recipes: number;
 }
 
 /**
  * Hard-delete soft-deleted rows past the 30-day recovery window (R-9.3).
  *
  * Safe to run repeatedly: it only removes rows whose deleted_at is older than
- * the cutoff, so a concurrent restore inside the window wins. Soft-deleted
- * recipes are removed only when no live meal-plan item still references them,
- * because meal_plan_items.recipe_id is ON DELETE CASCADE and a hard delete
- * would otherwise silence meals in a live plan.
+ * the cutoff, so a concurrent restore inside the window wins. Recipes are
+ * deliberately NOT purged here: the UI has no restore view for them, and an
+ * automatic hard-delete of a user's recipe is too final to do silently.
  */
 export async function purgeSoftDeleted(
   now: Date = new Date(),
@@ -42,21 +40,11 @@ export async function purgeSoftDeleted(
       .delete(mealPlans)
       .where(lt(mealPlans.deletedAt, cutoff))
       .returning({ id: mealPlans.id });
-    const recipeRows = await tx
-      .delete(recipes)
-      .where(
-        and(
-          lt(recipes.deletedAt, cutoff),
-          sql`not exists (select 1 from ${mealPlanItems} where ${mealPlanItems.recipeId} = ${recipes.id} and ${mealPlanItems.deletedAt} is null)`,
-        ),
-      )
-      .returning({ id: recipes.id });
 
     return {
       shoppingListItems: shopping.length,
       mealPlanItems: items.length,
       mealPlans: plans.length,
-      recipes: recipeRows.length,
     };
   });
 }

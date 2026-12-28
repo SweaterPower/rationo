@@ -246,8 +246,8 @@ the 30-day recovery window);
 recipes and plan items are soft-deleted but have no restore route yet, so their
 MCP previews say so in `warning`. Rows older than 30 days are hard-deleted by the
 purge scheduler (`apps/api/src/services/purge.ts`, runs at startup and every 6h,
-`PURGE_INTERVAL_MS` overrides the interval); soft-deleted recipes are purged only
-when no live plan item references them.
+`PURGE_INTERVAL_MS` overrides the interval); soft-deleted recipes are left in
+the database — recipes are never hard-deleted automatically.
 
 ### 9.4 Audit trail
 

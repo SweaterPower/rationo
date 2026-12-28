@@ -5,9 +5,7 @@ vi.mock('../middleware/logger', () => ({
 }));
 
 vi.mock('drizzle-orm', () => ({
-  and: vi.fn((...args: unknown[]) => ({ op: 'and', args })),
   lt: vi.fn((col: unknown, cutoff: unknown) => ({ op: 'lt', col, cutoff })),
-  sql: vi.fn(() => ({ op: 'sql' })),
 }));
 
 const transaction = vi.fn();
@@ -48,19 +46,16 @@ describe('soft-delete purge (R-9.3)', () => {
       shopping: [{ id: 's1' }, { id: 's2' }],
       items: [{ id: 'i1' }],
       plans: [{ id: 'p1' }],
-      recipes: [{ id: 'r1' }],
     });
     transaction.mockImplementationOnce(async (cb: any) => cb(tx));
 
     const now = new Date('2026-12-28T00:00:00.000Z');
     const result = await purgeSoftDeleted(now);
 
-    expect(result).toEqual({ shoppingListItems: 2, mealPlanItems: 1, mealPlans: 1, recipes: 1 });
+    expect(result).toEqual({ shoppingListItems: 2, mealPlanItems: 1, mealPlans: 1 });
     const cutoff = new Date(now.getTime() - PURGE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-    expect(conditions).toHaveLength(4);
-    expect(conditions[0]).toMatchObject({ op: 'lt', cutoff });
-    expect(conditions[3].op).toBe('and');
-    expect(conditions[3].args[0]).toMatchObject({ op: 'lt', cutoff });
+    expect(conditions).toHaveLength(3);
+    for (const cond of conditions) expect(cond).toMatchObject({ op: 'lt', cutoff });
   });
 
   it('is a no-op when nothing is expired', async () => {
@@ -70,7 +65,6 @@ describe('soft-delete purge (R-9.3)', () => {
       shoppingListItems: 0,
       mealPlanItems: 0,
       mealPlans: 0,
-      recipes: 0,
     });
   });
 
